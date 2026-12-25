@@ -1,0 +1,335 @@
+{{define "steps"}}{{with .Lead}}<p class="before"><strong>{{.Bold}}</strong> {{.Text}}{{with .Link}}<a href="{{.Href}}" rel="noopener noreferrer" referrerpolicy="no-referrer">{{.Text}}</a>{{end}}{{.After}}</p>{{end}}{{if .Steps}}{{$noFix := and .NoFix (not .HasCommand)}}<div class="steps">{{if $noFix}}<p class="note">It is in {{if gt (len .Steps) 1}}these folders{{else}}this folder{{end}}, for reference:</p>{{end}}{{range .Steps}}<p class="step">{{if .Where}}<span class="where">{{.Where}}</span>{{end}}{{if .Command}}<code class="cmd">{{.Command}}</code>{{else if not $noFix}}<span class="nocmd">No safe command for this folder. Update it there by hand.</span>{{end}}</p>{{end}}{{if .StepsMore}}<p class="note">And {{.StepsMore}} more {{if eq .StepsMore 1}}copy{{else}}copies{{end}}.</p>{{end}}{{if .HasCommand}}<p class="hint">Click a command once to select all of it, press Ctrl+C, then paste it into PowerShell. PatchSeer never runs it.</p>{{end}}{{range .CmdNotes}}<p class="note">{{.}}</p>{{end}}</div>{{end}}
+  {{if .StepsNote}}<p class="note">{{.StepsNote}}</p>{{end}}{{end}}
+{{define "aside"}}{{if .Returned}}<p class="note returned">{{.Returned}}</p>{{end}}
+  {{if .AsideNote}}<p class="note">{{.AsideNote}}</p>{{end}}
+  {{if .AsideCommand}}<details class="aside-cmd"><summary>{{if eq .AsideVerb "bring-back"}}Bring it back{{else}}Checked it? Set it aside{{end}}</summary><p class="note">{{if eq .AsideVerb "bring-back"}}Paste this into PowerShell to put it back under Fix soon.{{else}}Paste this into PowerShell. It leaves this list until something about it changes, or for 90 days.{{end}}</p><code class="cmd">{{.AsideCommand}}</code></details>{{end}}{{end}}
+{{define "card"}}
+<article class="card card-{{.Kind}}{{if .Stale}} is-stale{{end}}">
+  <p class="badge">{{.Badge}}</p>
+  <h3>{{.Product}}</h3>
+  <p class="ver">Installed {{.Version}}</p>
+  {{if .Advisory}}<p class="advid">{{.Advisory}}</p>{{end}}
+  <p><span class="label">What is wrong</span> {{.Wrong}}</p>
+  <p><span class="label">Why it matters</span> {{.Why}}</p>
+  <p class="fix"><span class="label">What to do</span> {{if .FixedVersion}}Update to <strong>{{.FixedVersion}}</strong> or later.{{if .FixExtra}} {{.FixExtra}}{{end}}{{else}}{{.Fix}}{{end}}</p>
+  {{template "steps" .}}
+  {{if .Links}}<p class="links"><span class="label">Advisories</span> {{range .Links}}<a href="{{.Href}}" rel="noopener noreferrer" referrerpolicy="no-referrer">{{.Text}}</a> {{end}}</p>{{else}}<p class="links"><span class="label">Advisories</span> No advisory link was recorded.</p>{{end}}
+  {{if .Ack}}<p class="ack"><span class="label">After you have dealt with it</span> <code class="cmd">{{.Ack}}</code></p>{{end}}
+  {{if .Note}}<p class="note">{{.Note}}</p>{{end}}
+  {{if .Hidden}}<p class="note">(hidden text removed)</p>{{end}}
+  {{template "aside" .}}
+</article>
+{{end}}
+
+{{define "group"}}{{if .Members}}
+<article class="card card-{{.Card.Kind}} card-group{{if .Card.Stale}} is-stale{{end}}">
+  <p class="badge">{{.Card.Badge}}</p>
+  <h3>{{.Title}}</h3>
+  {{if .Version}}<p class="ver">{{.Version}}</p>{{end}}
+  <p class="sum">{{.Summary}}</p>
+  {{if .Fixes}}<div class="fix"><p><span class="label">What to do</span></p><ul class="fixes">{{range .Fixes}}<li>{{.}}</li>{{end}}</ul></div>{{else if .FixesNote}}<p class="fix"><span class="label">What to do</span> {{.FixesNote}}</p>{{end}}
+  {{template "steps" .Card}}
+  {{template "aside" .Card}}
+  <details class="members">
+    <summary>{{.Show}}</summary>
+    <div class="cards">{{range .Members}}{{template "card" .}}{{end}}</div>
+  </details>
+  {{if .Card.Hidden}}<p class="note">(hidden text removed)</p>{{end}}
+</article>
+{{else}}{{template "card" .Card}}{{end}}{{end}}
+
+{{define "report"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>{{.Title}} — PatchSeer</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f6f3ee;
+  --surface: #fffdfb;
+  --ink: #1c1917;
+  --muted: #57534e;
+  --rule: #e7e0d6;
+  --link: #1d4e89;
+  --focus: #1d4e89;
+  --code-bg: #efeae2;
+  --ok: #14532d;
+  --row-bad: #fde8e8;
+  --row-warn: #fff4e5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #12110f;
+    --surface: #1c1a17;
+    --ink: #f5f1ea;
+    --muted: #ddd2c4;
+    --rule: #3f3830;
+    --link: #9ec5ff;
+    --focus: #9ec5ff;
+    --code-bg: #2a261f;
+    --ok: #bbf7d0;
+    --row-bad: #3a171b;
+    --row-warn: #3a2a14;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+main { max-width: 52rem; margin: 0 auto; padding: 1.25rem; }
+.skip {
+  position: absolute;
+  left: 0.75rem;
+  top: 0.75rem;
+  transform: translateY(-200%);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0.4rem 0.7rem;
+  border-radius: 8px;
+}
+.skip:focus { transform: none; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+a { color: var(--link); }
+.banner {
+  border: 1px solid var(--rule);
+  border-left: 8px solid var(--edge);
+  background: var(--banner);
+  border-radius: 14px;
+  padding: 1.15rem 1.25rem 1.2rem;
+}
+.banner-clear { --banner: #e7f6ee; --edge: #15803d; --title: #14532d; }
+.banner-attention { --banner: #fff4e5; --edge: #c2410c; --title: #9a3412; }
+.banner-urgent { --banner: #fde8e8; --edge: #b91c1c; --title: #991b1b; }
+.banner-unknown { --banner: #eef2f7; --edge: #334155; --title: #1e293b; }
+@media (prefers-color-scheme: dark) {
+  .banner-clear { --banner: #10261a; --edge: #4ade80; --title: #bbf7d0; }
+  .banner-attention { --banner: #2a1a0c; --edge: #fdba74; --title: #ffedd5; }
+  .banner-urgent { --banner: #2c1214; --edge: #fca5a5; --title: #fecaca; }
+  .banner-unknown { --banner: #1a2230; --edge: #94a3b8; --title: #e2e8f0; }
+}
+.kicker { margin: 0; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.banner h1 { margin: 0.15rem 0 0; font-size: 2.25rem; line-height: 1.15; letter-spacing: -0.02em; color: var(--title); }
+.sub, .when, .scanhealth { margin: 0.35rem 0 0; }
+.scanhealth { font-weight: 600; }
+h2 { font-size: 1.25rem; line-height: 1.25; margin: 0 0 0.35rem; }
+.lead { margin: 0 0 0.75rem; color: var(--muted); }
+.cards { display: grid; gap: 0.85rem; }
+@media (min-width: 720px) {
+  .cards.soon { grid-template-columns: 1fr 1fr; }
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--card-edge);
+  border-radius: 12px;
+  padding: 0.9rem 1rem 1rem;
+  overflow-wrap: anywhere;
+}
+.card-now { --card-edge: #b91c1c; --badge-bg: #fee2e2; --badge-ink: #991b1b; }
+.card-soon { --card-edge: #c2410c; --badge-bg: #ffedd5; --badge-ink: #9a3412; }
+.card-watch { --card-edge: #1d4e89; --badge-bg: #e0e7ff; --badge-ink: #1e3a8a; }
+.card-acked, .card-aside { --card-edge: #57534e; --badge-bg: #f5f5f4; --badge-ink: #44403c; }
+.is-stale { border-style: dashed; }
+@media (prefers-color-scheme: dark) {
+  .card-now { --card-edge: #fca5a5; --badge-bg: #4c1d1d; --badge-ink: #fecaca; }
+  .card-soon { --card-edge: #fdba74; --badge-bg: #431407; --badge-ink: #ffedd5; }
+  .card-watch { --card-edge: #93c5fd; --badge-bg: #172554; --badge-ink: #dbeafe; }
+  .card-acked, .card-aside { --card-edge: #a8a29e; --badge-bg: #292524; --badge-ink: #e7e5e4; }
+}
+.badge {
+  display: inline-block;
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  background: var(--badge-bg);
+  color: var(--badge-ink);
+}
+.card h3 { margin: 0.45rem 0 0; font-size: 1.2rem; }
+.ver { margin: 0.15rem 0 0; font-variant-numeric: tabular-nums; }
+.card-group .fixes { margin: 0.15rem 0 0; padding-left: 1.2rem; }
+.card-group .fix p { margin: 0; }
+.card-group .sum { margin: 0.15rem 0 0; font-variant-numeric: tabular-nums; }
+.grouped { margin: 0 0 0.75rem; color: var(--muted); font-size: 0.92rem; }
+details.members { margin-top: 0.75rem; }
+details.aside-cmd { margin-top: 0.75rem; }
+.card p.returned { color: inherit; font-weight: 600; }
+details.members .card { border-left-width: 1px; border-color: var(--rule); background: transparent; }
+.advid { margin: 0.1rem 0 0; color: var(--muted); font-size: 0.92rem; }
+.card p { margin: 0.55rem 0 0; }
+.label { display: block; margin-bottom: 0.12rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.links a { margin-right: 0.75rem; }
+code { font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace; font-size: 0.92em; background: var(--code-bg); padding: 0.1rem 0.35rem; border-radius: 6px; }
+.note { color: var(--muted); }
+.cmd { display: block; margin-top: 0.3rem; padding: 0.45rem 0.6rem; user-select: all; -webkit-user-select: all; cursor: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+.where { display: block; font-size: 0.92rem; color: var(--muted); overflow-wrap: anywhere; }
+.nocmd { display: block; color: var(--muted); }
+.card p.hint { font-size: 0.9rem; color: var(--muted); }
+.empty { color: var(--muted); margin-top: 0; }
+.callout p { margin: 0; }
+.callout { margin: 1rem 0; background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; padding: 0.75rem 1rem; }
+section { margin-top: 1.6rem; }
+details { margin-top: 0.4rem; }
+summary { cursor: pointer; padding: 0.35rem 0; }
+summary h2 { display: inline; font-size: 1.25rem; margin: 0; }
+summary .hint { margin-left: 0.6rem; color: var(--muted); font-size: 0.95rem; }
+.changes, .plain { padding-left: 1.2rem; }
+.news { list-style: none; padding: 0; margin: 0; }
+.news li { padding: 0.55rem 0; border-bottom: 1px solid var(--rule); }
+.meta { display: block; color: var(--muted); font-size: 0.92rem; margin-top: 0.12rem; }
+.tag { font-weight: 700; margin-right: 0.35rem; }
+.tag-new { color: var(--ok); }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+caption { text-align: left; font-weight: 700; margin-bottom: 0.35rem; }
+th, td { text-align: left; padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.run-bad th, .run-bad td { background: var(--row-bad); }
+.run-warn th, .run-warn td { background: var(--row-warn); }
+footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.92rem; }
+h3.subhead { font-size: 1.05rem; margin: 1rem 0 0.35rem; }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to the report</a>
+<main id="content">
+<header class="banner banner-{{.Level}}" role="status">
+  <p class="kicker">PatchSeer</p>
+  <h1>{{.Title}}</h1>
+  {{if .Sub}}<p class="sub">{{.Sub}}</p>{{end}}
+  <p class="when">{{.When}}</p>
+  <p class="scanhealth">{{.Health}}</p>
+</header>
+{{with .Release}}{{if .Latest}}<p class="callout"><strong>PatchSeer {{.Latest}} is out.</strong> You have {{.Have}}. Download <code>patchseer.exe</code> from <a href="{{.Link}}" rel="noopener noreferrer" referrerpolicy="no-referrer">its release page</a>, then double-click it.</p>{{end}}{{if .FailingSince}}<p class="callout">PatchSeer has not been able to check for a newer version of itself since {{.FailingSince}}. You can look for yourself on <a href="{{.All}}" rel="noopener noreferrer" referrerpolicy="no-referrer">its releases page</a>.</p>{{end}}{{end}}
+{{if .WindowNote}}<p class="callout">{{.WindowNote}}</p>{{end}}
+{{if .PopupNote}}<p class="callout">{{.PopupNote}}</p>{{end}}
+{{if .StoreNote}}<p class="callout">{{.StoreNote}}</p>{{end}}
+{{if .CommandsNote}}<p class="callout">{{.CommandsNote}}</p>{{end}}
+{{if .NextScanNote}}<div class="callout"><p>{{.NextScanNote}}</p>{{if .NextScanCommand}}<code class="cmd">{{.NextScanCommand}}</code>{{end}}</div>{{end}}
+
+<section id="fix-now">
+  <h2>Fix now</h2>
+  <p class="lead">Known exploited, or flagged malicious.</p>
+  {{if .FixNow}}<div class="cards">{{range .FixNow}}{{template "card" .}}{{end}}</div>{{else}}<p class="empty">{{.FixNowLead}}</p>{{end}}
+  {{if .Acked}}
+  <details id="acked">
+    <summary>Acknowledged, still installed ({{len .Acked}})</summary>
+    <p class="note">{{.AckedNote}}</p>
+    <div class="cards">{{range .Acked}}{{template "card" .}}{{end}}</div>
+  </details>
+  {{end}}
+</section>
+
+<section id="fix-soon">
+  <h2>Fix soon</h2>
+  <p class="lead">Your version is affected, or the flaw is serious and PatchSeer could not tell. Each card says which.</p>
+  {{if .FixSoonGrouped}}<p class="grouped">{{.FixSoonGrouped}}</p>{{end}}
+  {{if .FixSoon}}<div class="cards soon">{{range .FixSoon}}{{template "group" .}}{{end}}</div>{{else}}<p class="empty">{{.FixSoonLead}}</p>{{end}}
+  {{if .Aside}}
+  <details id="set-aside">
+    <summary>{{.AsideLabel}}</summary>
+    <p class="note">{{.AsideNote}}</p>
+    <div class="cards">{{range .Aside}}{{template "group" .}}{{end}}</div>
+  </details>
+  {{end}}
+</section>
+
+<section id="watching">
+  <details>
+    <summary><h2>{{.WatchingLabel}}</h2></summary>
+    <p class="lead">The version could not be compared, or a vendor posted a notice. Nothing here is confirmed.</p>
+    {{if .WatchingGrouped}}<p class="grouped">{{.WatchingGrouped}}</p>{{end}}
+    {{if .Watching}}<div class="cards">{{range .Watching}}{{template "group" .}}{{end}}</div>{{else}}<p class="empty">{{.WatchingLead}}</p>{{end}}
+  </details>
+</section>
+
+<section id="changes">
+  <h2>What changed since last scan</h2>
+  <p>{{.ChangesLead}}</p>
+  {{if or .New .Resolved}}
+  <ul class="changes">
+    {{range .New}}<li><span class="tag tag-new">New</span> {{.}}</li>{{end}}
+    {{range .Resolved}}<li><span class="tag">Resolved</span> {{.}}</li>{{end}}
+  </ul>
+  {{end}}
+</section>
+
+<section id="news">
+  <h2>Security news</h2>
+  {{if .NewsNote}}<p>{{.NewsNote}}</p>{{end}}
+  {{if .Mentions}}
+  <h3 class="subhead">About what you have</h3>
+  <ul class="news">{{range .Mentions}}<li>{{if .HasLink}}<a href="{{.Href}}" rel="noopener noreferrer" referrerpolicy="no-referrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}<span class="meta">{{.Meta}}</span></li>{{end}}</ul>
+  {{end}}
+  {{if .Stories}}
+  <h3 class="subhead">Top stories</h3>
+  <ul class="news">{{range .Stories}}<li>{{if .HasLink}}<a href="{{.Href}}" rel="noopener noreferrer" referrerpolicy="no-referrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}<span class="meta">{{.Meta}}</span></li>{{end}}</ul>
+  {{end}}
+  {{if .Notices}}
+  <h3 class="subhead">Notices</h3>
+  <ul class="news">{{range .Notices}}<li>{{if .HasLink}}<a href="{{.Href}}" rel="noopener noreferrer" referrerpolicy="no-referrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}<span class="meta">{{.Meta}}</span></li>{{end}}</ul>
+  {{end}}
+</section>
+
+<section id="health">
+  <details>
+    <summary><h2>Scanner health</h2>{{if .HealthHint}} <span class="hint">{{.HealthHint}}</span>{{end}}</summary>
+    {{if .ResetNote}}<p>{{.ResetNote}}</p>{{end}}
+    {{if .Areas}}<ul class="plain">{{range .Areas}}<li>{{.}}</li>{{end}}</ul>{{end}}
+    {{if .Readers}}<ul class="plain">{{range .Readers}}<li>{{.}}</li>{{end}}</ul>{{end}}
+    {{if .VersionLine}}<p>{{.VersionLine}}{{if .Release.Line}} {{.Release.Line}}{{end}}</p>{{else if .Release.Line}}<p>{{.Release.Line}}</p>{{end}}
+    {{if .RunsNote}}<p>{{.RunsNote}}</p>{{else}}
+    <div class="tablewrap">
+    <table>
+      <caption>Recent runs</caption>
+      <thead>
+        <tr>
+          <th scope="col">When</th>
+          <th scope="col">Result</th>
+          <th scope="col">Started</th>
+          <th scope="col">Sources</th>
+          <th scope="col">Peak memory</th>
+          <th scope="col">Failure</th>
+          {{range .ExtraHeaders}}<th scope="col">{{.}}</th>{{end}}
+        </tr>
+      </thead>
+      <tbody>
+        {{range .RunRows}}
+        <tr class="run-{{.Level}}">
+          <th scope="row">{{.When}}</th>
+          <td>{{.Outcome}}</td>
+          <td>{{.By}}</td>
+          <td>{{.Sources}}</td>
+          <td>{{.Peak}}</td>
+          <td>{{.Failed}}</td>
+          {{range .Extra}}<td>{{.}}</td>{{end}}
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    </div>
+    {{end}}
+  </details>
+</section>
+
+<footer>
+  <p>This page is stored on this computer. Opening it does not contact the network. An advisory link loads only if you choose it.</p>
+  <p>Generated {{.Generated}}.</p>
+</footer>
+</main>
+</body>
+</html>
+{{end}}

@@ -1,0 +1,5 @@
+# comment
+httpx==0.28.1
+Requests[socks] == 2.32.3 ; python_version >= "3.8"
+pandas>=2.0
+-e ./local-pkg

@@ -1,0 +1,8 @@
+{"extensions":{"settings":{
+ "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"location":1,"from_webstore":true,"manifest":{"name":"Good Ext","version":"1.2.3","update_url":"https://clients2.google.com/service/update2/crx"},"path":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\1.2.3_0"},
+ "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":{"location":5,"manifest":{"name":"Built-in","version":"1.0"}},
+ "cccccccccccccccccccccccccccccccc":{"location":4,"path":"C:\\dev\\my-ext","manifest":{"name":"Mine","version":"0.0.1"}},
+ "dddddddddddddddddddddddddddddddd":{"active_permissions":{}},
+ "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"location":1,"from_webstore":true,"path":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\\2.0.0_0","disable_reasons":[1]},
+ "not-an-id":{"location":1,"manifest":{"name":"x","version":"1"}}
+}}}

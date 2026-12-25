@@ -1,0 +1,21 @@
+version = 1
+requires-python = ">=3.13"
+
+[[package]]
+name = "httpx"
+version = "0.28.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+]
+sdist = { url = "https://files.pythonhosted.org/x.tar.gz", hash = "sha256:00" }
+
+[[package]]
+name = "private-app"
+version = "0.1.0"
+source = { editable = "." }
+
+[[package]]
+name = "private-tool"
+version = "1.0.0"
+source = { registry = "https://pypi.internal.example/simple" }

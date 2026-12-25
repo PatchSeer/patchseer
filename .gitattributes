@@ -1,0 +1,3 @@
+# Keep every file byte for byte as stored: patchseer.exe embeds some of them, and the published hash
+# can only be reproduced from the same bytes (see README, "Checking a release").
+* -text

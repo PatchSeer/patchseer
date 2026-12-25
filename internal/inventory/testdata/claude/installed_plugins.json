@@ -1,0 +1,1 @@
+{ "version": 2, "plugins": { "superpowers@claude-plugins-official": [ { "scope": "user", "installPath": "C:\\x", "version": "6.4.1", "installedAt": "2026-10-01T00:00:00Z", "lastUpdated": "2026-10-01T00:00:00Z", "gitCommitSha": "abc" } ] } }

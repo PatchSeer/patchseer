@@ -1,0 +1,12 @@
+{
+  "gitCommit": "0000000000000000000000000000000000000000",
+  "appVersion": "9.8.7",
+  "buildNumber": "1",
+  "channel": "main",
+  "dockerCLIVersion": "1.2.3",
+  "engineVersion": "1.2.3",
+  "buildxVersion": "v0.0.1",
+  "composeVersion": "v0.0.1",
+  "desktopCliVersion": "9.8.7",
+  "profile": "production"
+}

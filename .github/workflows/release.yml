@@ -1,0 +1,47 @@
+name: release
+
+# On a version tag: test, build patchseer.exe reproducibly, and attach it with its SHA-256 to a
+# draft GitHub Release made by the Actions bot. The draft is published only after the same file was built and
+# scanned elsewhere and the hashes are equal. The README says how to rebuild it and compare the hash.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: Test
+        run: go test ./...
+      - name: Build
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+          TAG: ${{ github.ref_name }}
+        run: |
+          go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X main.version=${TAG}" -o patchseer.exe ./cmd/patchseer
+          sha256sum patchseer.exe > patchseer.exe.sha256
+          cat patchseer.exe.sha256
+      - name: Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" patchseer.exe patchseer.exe.sha256 --draft --verify-tag --title "PatchSeer $TAG" \
+            --notes "SHA-256 of patchseer.exe: $(cut -d' ' -f1 patchseer.exe.sha256). How to check it: see the README."

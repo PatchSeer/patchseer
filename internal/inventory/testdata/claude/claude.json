@@ -1,0 +1,11 @@
+{
+  "numStartups": 5,
+  "mcpServers": {
+    "docs": { "type": "stdio", "command": "npx.cmd", "args": ["-y", "@acme/docs-mcp@1.4.0", "--api-key=PLANTED-ARG-VALUE"], "env": { "ACME_TOKEN": "PLANTED-ENV-VALUE" } },
+    "remote": { "type": "http", "url": "https://mcp.example.com/v1/sse?token=PLANTED-QUERY-VALUE", "headers": { "Authorization": "PLANTED-HEADER-VALUE" } },
+    "local": { "type": "stdio", "command": "C:\\tools\\node.exe", "args": ["C:\\Users\\someone\\mcp\\server.js", "--password", "PLANTED-ARG-2"] }
+  },
+  "projects": {
+    "C:/Users/someone/projects/x": { "mcpServers": { "proj": { "type": "stdio", "command": "uvx", "args": ["mcp-server-fetch==2025.1.1"] } } }
+  }
+}
