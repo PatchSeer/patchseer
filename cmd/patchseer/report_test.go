@@ -58,7 +58,7 @@ func TestReportCommandWritesThePageAndPrintsOnlyThePath(t *testing.T) {
 		t.Fatalf("the command printed a finding: %q", out.String())
 	}
 	b, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(b), "Real Example") || strings.Contains(string(b), "<script") {
+	if err != nil || !strings.Contains(string(b), "Real Example") || strings.Count(string(b), "<script") != 1 {
 		t.Fatalf("page err %v:\n%s", err, b)
 	}
 	if _, err := os.Stat(filepath.Join(programRoot(t), "practice", "digest", "report.html")); err == nil {

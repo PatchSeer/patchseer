@@ -19,8 +19,7 @@ func writeReport(p paths.Paths, st Status, loc *time.Location, rec RunRecord) er
 
 func reportInput(p paths.Paths, st Status, loc *time.Location, rec RunRecord) report.Input {
 	in := report.Load(p.State)
-	in.WingetIDs = report.WingetIDs(p.Config)
-	in.UpdateURLs = report.UpdateURLs(p.Config)
+	in.LoadConfig(p.Config)
 	if b, err := json.Marshal([]RunRecord{rec}); err == nil {
 		if runs, err := report.ParseRuns(b); err == nil {
 			in.Runs = append(in.Runs, runs...)
@@ -63,6 +62,13 @@ func scanView(st Status) report.Scan {
 	if st.Records != nil && st.WatchAreas["programs"] == "not_fully_checked" {
 		sc.RecordsListed, sc.RecordsPending = st.Records.KEVListed, st.Records.KEVPending
 	}
+	if st.Records != nil && st.WatchAreas["windows"] == "not_fully_checked" {
+		sc.DocsListed, sc.DocsPending = st.Records.MSRCListed, st.Records.MSRCPending
+	}
+	sc.ProgramsKnown = true
+	sc.ProgramsChecked = st.Translations.Watched
+	sc.ProgramsUnchecked = st.Translations.NeedsMapping + st.Translations.NewsOnly
+	sc.WindowsChecked, sc.BrowsersChecked = st.WatchAreas["windows"] == "checked", st.WatchAreas["browsers"] == "checked"
 	for k, v := range st.WatchAreas {
 		if v == "not_fully_checked" {
 			sc.Areas = append(sc.Areas, k)
@@ -76,7 +82,7 @@ func scanView(st Status) report.Scan {
 		sc.PopupUrgent, sc.PopupWeekly, sc.PopupNewVersion = st.Popups.Urgent, st.Popups.Weekly, st.Popups.NewVersion
 	}
 	for _, r := range st.Readers {
-		sc.Readers = append(sc.Readers, report.Reader{Name: r.Reader, Status: r.Status, Detail: r.Detail})
+		sc.Readers = append(sc.Readers, report.Reader{Name: r.Reader, Status: r.Status, Detail: r.Detail, Unread: r.Unread})
 	}
 	return sc
 }

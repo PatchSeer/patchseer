@@ -73,9 +73,11 @@ func (l Lockfiles) Read(ctx context.Context) Result {
 		l.readOne(path, d.Name(), root, &res, merged, npmrc)
 		return nil
 	})
-	res.Present = present
 	// A folder that could not be read may hold a lockfile: not examined (Question 42).
 	res.Unread += res.Skipped["unreadable path"] - unreadable
+	// A code folder with no lockfile in it is a PC without any, not a reader that found too few (R11).
+	res.Present = present && (res.Units > 0 || res.Unread > 0 || err != nil)
+	res.Empty = res.Units > 0 && res.Count == 0 && res.Unread == 0
 	if err != nil {
 		res.Err = "walking a project root: " + osCause(err).Error()
 		return res
@@ -221,9 +223,37 @@ func pkg(eco, name, version string, public bool) Item {
 	return markHidden(Item{Kind: KindPackage, Ecosystem: eco, Name: n, Version: v, Public: public, ID: eco + ":" + n + "@" + v}, r1, r2)
 }
 
+// npmDep1 is one package in a version 1 lockfile, with the packages installed inside it.
+type npmDep1 struct {
+	Version      string             `json:"version"`
+	Resolved     string             `json:"resolved"`
+	Dependencies map[string]npmDep1 `json:"dependencies"`
+}
+
+// npmTree adds a version 1 tree to items. A package under another name is "npm:<name>@<version>"; one from a
+// folder, git or another registry is never public, as in the later versions.
+func npmTree(items []Item, deps map[string]npmDep1) []Item {
+	for name, d := range deps {
+		v := d.Version
+		if real, ok := strings.CutPrefix(v, "npm:"); ok {
+			if i := strings.LastIndex(real, "@"); i > 0 {
+				name, v = real[:i], real[i+1:]
+			}
+		}
+		items = append(items, pkg("npm", name, v, strings.HasPrefix(d.Resolved, npmRegistry)))
+		items = npmTree(items, d.Dependencies)
+	}
+	return items
+}
+
+const npmRegistry = "https://registry.npmjs.org/"
+
 func parseNpmLock(b []byte) ([]Item, int, error) {
 	var l struct {
-		LockfileVersion int `json:"lockfileVersion"`
+		Name            string             `json:"name"`
+		Version         string             `json:"version"`
+		Dependencies    map[string]npmDep1 `json:"dependencies"`
+		LockfileVersion int                `json:"lockfileVersion"`
 		Packages        map[string]struct {
 			Name     string `json:"name"`
 			Version  string `json:"version"`
@@ -234,8 +264,19 @@ func parseNpmLock(b []byte) ([]Item, int, error) {
 	if err := json.Unmarshal(b, &l); err != nil {
 		return nil, 0, err
 	}
-	if l.LockfileVersion < 2 {
-		return nil, 0, errors.New("lockfileVersion 1 is not supported")
+	if l.LockfileVersion == 1 { // npm 6 and older
+		var items []Item
+		if l.Name != "" { // the project itself: never public
+			items = append(items, pkg("npm", l.Name, l.Version, false))
+		}
+		items = npmTree(items, l.Dependencies)
+		return items, len(items), nil
+	}
+	if l.LockfileVersion < 1 {
+		return nil, 0, errors.New("no lockfileVersion")
+	}
+	if l.Packages == nil {
+		return nil, 0, errors.New("no packages list")
 	}
 	var items []Item
 	for path, p := range l.Packages {
@@ -251,7 +292,7 @@ func parseNpmLock(b []byte) ([]Item, int, error) {
 		if p.Name != "" {
 			name = p.Name
 		}
-		public := i >= 0 && !p.Link && strings.HasPrefix(p.Resolved, "https://registry.npmjs.org/")
+		public := i >= 0 && !p.Link && strings.HasPrefix(p.Resolved, npmRegistry)
 		items = append(items, pkg("npm", name, p.Version, public))
 	}
 	return items, len(l.Packages), nil
@@ -473,9 +514,11 @@ func requirementsFolderPrivate(dir string) bool {
 func parseGoSum(b []byte) ([]Item, int, error) {
 	var items []Item
 	seen := map[string]bool{}
+	known, other := false, false
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
+		known, other = known || len(f) == 3, other || len(f) != 0 && len(f) != 3
 		if len(f) != 3 || strings.HasSuffix(f[1], "/go.mod") {
 			continue
 		}
@@ -485,6 +528,9 @@ func parseGoSum(b []byte) ([]Item, int, error) {
 		}
 		seen[k] = true
 		items = append(items, pkg("Go", f[0], f[1], true))
+	}
+	if other && !known {
+		return nil, 0, errors.New("no go.sum lines")
 	}
 	return items, len(items), sc.Err()
 }

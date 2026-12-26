@@ -1,5 +1,5 @@
-// Package report writes the local scan page: one HTML file in the digest folder, with no script,
-// font, image or other request. It is a view of the findings store, the pending news and the run
+// Package report writes the local scan page: one HTML file in the digest folder, with one small
+// script (oldpage.go) and no font, image or other request. It is a view of the findings store, the pending news and the run
 // history. Those files remain the record.
 package report
 
@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -102,16 +103,24 @@ type Scan struct {
 	UnfinishedAreas, NotCheckedHere []string
 	// RecordsPending of the RecordsListed known-exploited records are not read yet, on a PC with a
 	// program they could match.
-	RecordsListed, RecordsPending             int
+	RecordsListed, RecordsPending int
+	// DocsPending of the DocsListed Windows documents are not read yet.
+	DocsListed, DocsPending                   int
 	PopupUrgent, PopupWeekly, PopupNewVersion string // what became of the Windows pop-ups: status.json's codes
 	Release                                   Release
 	Areas                                     []string
-	Readers                                   []Reader
+	// ProgramsUnchecked of the installed programs are checked by no matcher (translate.Unchecked). ProgramsKnown
+	// is false for a status from a build that did not count them: the page then claims nothing.
+	ProgramsKnown                      bool
+	ProgramsChecked, ProgramsUnchecked int
+	WindowsChecked, BrowsersChecked    bool // the area was fully checked this run
+	Readers                            []Reader
 }
 
 // Reader is one inventory reader's verdict.
 type Reader struct {
 	Name, Status, Detail string
+	Unread               int // files present that it could not read
 }
 
 // Run is one row of runs.json. Extra holds counters this page does not know by name.
@@ -156,8 +165,12 @@ type Input struct {
 	WingetIDs   map[string]string
 	// UpdateURLs is each winget package's download page from the same file, by lower-case winget ID.
 	UpdateURLs map[string]string
+	// UncheckedPrograms are the display names of the programs no matcher can check: untrusted text.
+	UncheckedPrograms []string
 	// NextScan is the next scheduled slot; zero when not known.
 	NextScan time.Time
+	// SettingsProblem is what is wrong with settings.json, when that is why no scan can run.
+	SettingsProblem string
 	// Practice is a practice run's page: it shows no command that would act on the real state.
 	Practice bool
 }
@@ -185,15 +198,23 @@ type statusFile struct {
 		DecidingUnchecked *int `json:"deciding_unchecked"`
 	} `json:"sources"`
 	Records *struct {
-		Listed  int `json:"kev_listed"`
-		Pending int `json:"kev_pending"`
+		Listed      int `json:"kev_listed"`
+		Pending     int `json:"kev_pending"`
+		DocsListed  int `json:"msrc_listed"`
+		DocsPending int `json:"msrc_pending"`
 	} `json:"records"`
 	Popups *struct {
 		Urgent     string `json:"urgent"`
 		Weekly     string `json:"weekly"`
 		NewVersion string `json:"new_version"`
 	} `json:"popups"`
-	Release         Release           `json:"release"`
+	Release      Release `json:"release"`
+	Translations struct {
+		Watched      int `json:"watched"`
+		NeedsMapping int `json:"needs_mapping"`
+		// Absent from a status written before 2026-12-25: its Watched counted these too.
+		NewsOnly *int `json:"news_only"`
+	} `json:"translations"`
 	WatchAreas      map[string]string `json:"watch_areas"`
 	UnfinishedAreas []string          `json:"unfinished_areas"`
 	NotCheckedHere  []string          `json:"not_checked_here"`
@@ -201,6 +222,7 @@ type statusFile struct {
 		Reader string `json:"reader"`
 		Status string `json:"status"`
 		Detail string `json:"detail"`
+		Unread int    `json:"unread"`
 	} `json:"readers"`
 }
 
@@ -230,32 +252,37 @@ func (st statusFile) scan() Scan {
 	if st.Records != nil && st.WatchAreas["programs"] == "not_fully_checked" {
 		sc.RecordsListed, sc.RecordsPending = st.Records.Listed, st.Records.Pending
 	}
+	if st.Records != nil && st.Records.DocsListed > 0 && st.WatchAreas["windows"] == "not_fully_checked" { // 0: an older build did not count them
+		sc.DocsListed, sc.DocsPending = st.Records.DocsListed, st.Records.DocsPending
+	}
 	for k, v := range st.WatchAreas {
 		if v == "not_fully_checked" {
 			sc.Areas = append(sc.Areas, k)
 		}
 	}
+	if n := st.Translations.NewsOnly; n != nil {
+		sc.ProgramsKnown = true
+		sc.ProgramsChecked, sc.ProgramsUnchecked = st.Translations.Watched, st.Translations.NeedsMapping+*n
+	}
+	sc.WindowsChecked, sc.BrowsersChecked = st.WatchAreas["windows"] == "checked", st.WatchAreas["browsers"] == "checked"
 	sort.Strings(sc.Areas)
 	sc.UnfinishedAreas, sc.NotCheckedHere = st.UnfinishedAreas, st.NotCheckedHere
 	if st.Popups != nil {
 		sc.PopupUrgent, sc.PopupWeekly, sc.PopupNewVersion = st.Popups.Urgent, st.Popups.Weekly, st.Popups.NewVersion
 	}
 	for _, r := range st.Readers {
-		sc.Readers = append(sc.Readers, Reader{Name: r.Reader, Status: r.Status, Detail: r.Detail})
+		sc.Readers = append(sc.Readers, Reader{Name: r.Reader, Status: r.Status, Detail: r.Detail, Unread: r.Unread})
 	}
 	return sc
 }
 
 // Load reads the state files. A missing file is an empty section. A file that cannot be read is
 // said so, and is never treated as a clean scan.
-// WingetIDs is the winget_id of each program in the user's config\translations.json, keyed as
-// findings key a program ("program:" + its key). A missing or invalid file gives none: the run
-// already fails loudly on an invalid one, and the page then shows no winget command.
+// WingetIDs is the winget_id of each program in the list a run uses (translate.LoadMerged), keyed as
+// findings key a program ("program:" + its key). An invalid own list leaves the shared entries: the run
+// already fails loudly on it.
 func WingetIDs(configDir string) map[string]string {
-	entries, err := translate.Load(filepath.Join(configDir, "translations.json"))
-	if err != nil {
-		return nil
-	}
+	entries, _ := translate.LoadMerged(filepath.Join(configDir, "translations.json"))
 	ids := map[string]string{}
 	for _, e := range entries {
 		if e.WingetID != "" {
@@ -263,6 +290,16 @@ func WingetIDs(configDir string) map[string]string {
 		}
 	}
 	return ids
+}
+
+// LoadConfig fills what the page takes from the user's config folder. Call it after Load, which reads
+// the inventory.
+func (in *Input) LoadConfig(configDir string) {
+	in.WingetIDs, in.UpdateURLs = WingetIDs(configDir), UpdateURLs(configDir)
+	entries, _ := translate.LoadMerged(filepath.Join(configDir, "translations.json"))
+	if in.InventoryOK {
+		in.UncheckedPrograms = translate.Unchecked(in.Inventory, entries)
+	}
 }
 
 func Load(stateDir string) Input {
@@ -410,13 +447,17 @@ func Render(in Input) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Write renders the page into the digest folder and returns its path.
+// Write renders the page into the digest folder and returns its path. A file of that name that is not
+// PatchSeer's is never written over (delivery.ErrNotOurs).
 func Write(digestDir string, in Input) (string, error) {
 	b, err := Render(in)
 	if err != nil {
 		return "", err
 	}
 	path := filepath.Join(digestDir, ReportName)
+	if err := delivery.MayReplace(path); err != nil {
+		return "", err
+	}
 	if err := state.WriteFile(path, b); err != nil {
 		return "", err
 	}
@@ -455,8 +496,9 @@ type runRow struct {
 
 type view struct {
 	Level, Title, Sub, When, Health, StoreNote           string
-	WindowNote, PopupNote                                string
+	WindowNote, PopupNote, UrgentNote                    string
 	Release                                              releaseView
+	NotCheckedLabel, NotChecked                          string // the programs no matcher can check
 	CommandsNote                                         string
 	NextScanNote, NextScanCommand                        string
 	FixNowLead, FixSoonLead, WatchingLead, WatchingLabel string
@@ -473,6 +515,8 @@ type view struct {
 	ExtraHeaders                                         []string
 	RunRows                                              []runRow
 	Generated                                            string
+	Policy                                               template.HTMLAttr
+	Old                                                  *oldView
 }
 
 func prepare(in Input) view {
@@ -485,14 +529,21 @@ func prepare(in Input) view {
 		now = time.Now()
 	}
 	v := view{
+		Policy: template.HTMLAttr(`content="` + pagePolicy + `"`), Old: oldPage(in, now, loc),
 		When: whenLine(in, loc), Health: healthLine(in), Generated: now.In(loc).Format("2006-01-02 15:04"),
 		FixNowLead: "Nothing known-exploited is confirmed to affect you, apart from anything you acknowledged.", FixSoonLead: "Nothing else needs an update soon.",
 		WatchingLead: "Nothing lower-priority is being watched.", WatchingLabel: "Watching (0)",
+	}
+	if in.LastMatched.IsZero() { // no scan has compared anything yet: an empty section is not good news
+		v.FixNowLead, v.FixSoonLead, v.WatchingLead = notMatchedYet, notMatchedYet, notMatchedYet
 	}
 	if sc := in.Scan; sc != nil && sc.LaunchedBy == "schedule" && sc.Window == "visible" && sc.WindowWanted == "hidden" {
 		v.WindowNote = "The last scheduled scan showed a window, although settings.json asks for it hidden."
 	}
 	v.PopupNote = popupNote(in.Scan)
+	if in.Scan != nil && slices.Contains(in.Scan.FailedBecause, "urgent_not_written") {
+		v.UrgentNote = "Your digest folder holds a file named URGENT.md that PatchSeer did not write, so it was left alone. Move or rename it, or choose another digest_folder in settings.json. Until then every scan counts as failed."
+	}
 	v.Release = releaseNote(in.Scan, now, loc)
 	if in.Scan != nil && versionPattern.MatchString(in.Scan.Version) {
 		v.VersionLine = "Scanner build " + in.Scan.Version + "."
@@ -580,16 +631,20 @@ func prepare(in Input) view {
 		v.New = changeLines(fresh)
 		v.Resolved = changeLines(resolved)
 	}
-	if len(v.FixNow)+len(soon) > 0 {
+	if len(v.FixNow)+len(soon) > 0 && in.SettingsProblem == "" {
 		v.NextScanNote, v.NextScanCommand = nextScan(in, loc)
 	}
 	v.Title, v.Level = titleLevel(in, len(v.FixNow), len(soon))
-	v.Sub = strings.TrimSpace(subLine(v.Title, len(v.FixNow), len(soon), len(watching), len(v.Acked)) + " " + asideLine(len(aside)))
+	v.Sub = strings.TrimSpace(subLine(in, v.Title, v.Level, len(v.FixNow), len(soon), len(watching), len(v.Acked)) + " " + asideLine(len(aside)))
 	if v.Level == "clear" {
 		v.Sub = strings.TrimSpace(strings.Join([]string{v.Sub, notHereLine(in.Scan), newsLine(in)}, " "))
 	}
+	fillUnchecked(&v, in)
 	if strings.HasPrefix(v.Title, incompletePrefix) {
 		v.Sub = strings.TrimSpace(incompleteSub(in.Scan) + " " + asideLine(len(aside)))
+	}
+	if in.SettingsProblem != "" {
+		v.Sub = settingsLine(in.SettingsProblem)
 	}
 	if in.Practice {
 		for i := range v.FixNow {
@@ -614,6 +669,8 @@ func groupedLine(n, cards int) string {
 
 func titleLevel(in Input, now, soon int) (string, string) {
 	switch {
+	case in.SettingsProblem != "":
+		return "Scans have stopped", "attention"
 	case in.StoreOK && now > 0:
 		return "Urgent", "urgent"
 	case in.StoreOK && soon > 0:
@@ -626,8 +683,12 @@ func titleLevel(in Input, now, soon int) (string, string) {
 		return "Findings could not be read", "attention"
 	case in.Scan.Outcome != "ok":
 		return "Last scan needs a look", "attention"
-	case sourcesIncomplete(in.Scan) || in.Scan.RecordsPending > 0 || len(in.Scan.UnfinishedAreas) > 0:
+	case halvedReaders(in.Scan) > 0:
+		return incompletePrefix + countNoun(halvedReaders(in.Scan), "list", "lists") + " of installed software came back much shorter than last time", "attention"
+	case sourcesIncomplete(in.Scan) || in.Scan.RecordsPending > 0 || in.Scan.DocsPending > 0 || len(in.Scan.UnfinishedAreas) > 0:
 		return incompleteTitle(in.Scan), "attention"
+	case in.Scan.ProgramsUnchecked > 0 || len(unreadLines(in.Scan)) > 0:
+		return checkedTitle, "clear"
 	default:
 		return "All clear", "clear"
 	}
@@ -669,7 +730,9 @@ func incompleteTitle(sc *Scan) string {
 		return incompletePrefix + countNoun(sc.SourcesNotDue, "source not accounted for", "sources not accounted for")
 	case sourcesIncomplete(sc):
 	case sc.RecordsPending > 0:
-		return incompletePrefix + recordsRead(sc)
+		return incompletePrefix + recordsRead(sc) + " read"
+	case sc.DocsPending > 0:
+		return incompletePrefix + docsRead(sc) + " read"
 	default:
 		return incompletePrefix + countNoun(len(sc.UnfinishedAreas), "area not fully checked", "areas not fully checked")
 	}
@@ -677,7 +740,19 @@ func incompleteTitle(sc *Scan) string {
 }
 
 func recordsRead(sc *Scan) string {
-	return fmt.Sprintf("%d of %d known-exploited records read", max(0, sc.RecordsListed-sc.RecordsPending), sc.RecordsListed)
+	return fmt.Sprintf("%d of %d known-exploited records", max(0, sc.RecordsListed-sc.RecordsPending), sc.RecordsListed)
+}
+
+func docsRead(sc *Scan) string {
+	return thousands(max(0, sc.DocsListed-sc.DocsPending)) + " of " + thousands(sc.DocsListed) + " Windows documents"
+}
+
+// thousands is n with a comma every three digits.
+func thousands(n int) string {
+	if n < 1000 {
+		return strconv.Itoa(n)
+	}
+	return thousands(n/1000) + fmt.Sprintf(",%03d", n%1000)
 }
 
 func stillFailing(n int) string {
@@ -707,8 +782,15 @@ func incompleteSub(sc *Scan) string {
 	if sc.NotDueUnknown {
 		b.WriteString(" An older PatchSeer recorded this scan, without saying how the sources that were not due did when last checked. The next scan will say.")
 	}
+	var waiting []string
 	if sc.RecordsPending > 0 {
-		fmt.Fprintf(&b, " %s so far. Each scan reads more of them.", recordsRead(sc))
+		waiting = append(waiting, recordsRead(sc))
+	}
+	if sc.DocsPending > 0 {
+		waiting = append(waiting, docsRead(sc))
+	}
+	if len(waiting) > 0 {
+		fmt.Fprintf(&b, " %s read so far. Each scan reads more of them.", strings.Join(waiting, " and "))
 	}
 	return b.String()
 }
@@ -792,12 +874,15 @@ func attentionTitle(n int) string {
 	return fmt.Sprintf("%d things need attention", n)
 }
 
-func subLine(title string, now, soon, watching, acked int) string {
-	switch title {
-	case "Urgent":
+func subLine(in Input, title, level string, now, soon, watching, acked int) string {
+	switch level {
+	case "urgent":
 		return countsLine(now, soon)
-	case "All clear":
+	case "clear":
 		s := "Nothing to fix now or soon."
+		if title == checkedTitle {
+			s = checkedLine(in)
+		}
 		if watching > 0 {
 			s += " " + countNoun(watching, "item being watched", "items being watched") + "."
 		}

@@ -48,7 +48,9 @@ func UrgentMarkdown(now time.Time, open, acked []*findings.Record, lastChecked t
 		fmt.Fprintf(&b, "The list of urgent items could not be read this run (last checked %s). Run patchseer again; if this stays, check the scanner status.\n", checked)
 		return []byte(b.String())
 	}
-	if len(open) == 0 {
+	if len(open) == 0 && lastChecked.IsZero() {
+		b.WriteString("Not checked yet: no scan has finished its checks. This is not an all-clear.\n")
+	} else if len(open) == 0 {
 		fmt.Fprintf(&b, "No open urgent items (last checked %s).\n", checked)
 	} else {
 		fmt.Fprintf(&b, "%d open (last checked %s). Each stays here until it is fixed or you acknowledge it with `%s ack <ID>` in a console.\n", len(open), checked, paths.ExeCommand)
@@ -116,10 +118,15 @@ func safeLinks(raw []string) []string {
 	return links
 }
 
-// WriteUrgent writes URGENT.md into the digest folder (created 0o700), atomically.
+// WriteUrgent writes URGENT.md into the digest folder (created 0o700), atomically, never over a file
+// that is not PatchSeer's (ErrNotOurs).
 func WriteUrgent(dir string, b []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return state.WriteFile(filepath.Join(dir, "URGENT.md"), b)
+	path := filepath.Join(dir, "URGENT.md")
+	if err := MayReplace(path); err != nil {
+		return err
+	}
+	return state.WriteFile(path, b)
 }

@@ -79,7 +79,7 @@ func TestProjectIndexPrivate(t *testing.T) {
 		{"pyproject in the project folder", tree{"proj/pyproject.toml": "[tool.uv]\nindex-url = \"https://corp.example/simple\""}, true},
 		{"uv.toml at the root", tree{"uv.toml": "[[index]]\nurl = \"https://corp.example/simple\""}, true},
 		{"venv pip.ini beside the requirements", tree{"proj/sub/.venv/pip.ini": "[global]\nindex-url = https://corp.example/simple"}, true},
-		{"venv pip.ini in a parent folder", tree{"proj/.venv/pip.ini": "[global]\nindex-url = https://corp.example/simple"}, false},
+		{"venv pip.ini in a parent folder", tree{"proj/.venv/pip.ini": "[global]\nindex-url = https://corp.example/simple"}, true}, // R7, 2026-12-25
 		{"a pyproject without uv tables", tree{"proj/pyproject.toml": "[project]\nname = \"x\""}, false},
 	}
 	for _, c := range cases {

@@ -46,6 +46,7 @@ func mustContain(t *testing.T, html string, wants ...string) {
 
 func mustNot(t *testing.T, html string, banned ...string) {
 	t.Helper()
+	html = strings.Replace(html, "<script>"+oldPageScript+"</script>", "", 1) // the one script the page has
 	for _, w := range banned {
 		if strings.Contains(html, w) {
 			t.Errorf("should not contain %q", w)
@@ -67,7 +68,7 @@ func TestAllClearAndEmpty(t *testing.T) {
 		"No new security news since the last digest.",
 		"No run history yet.",
 		"Scanner build abcdef123456.",
-		`<header class="banner banner-clear"`,
+		`<header class="banner banner-clear" role="status" id="scan">`,
 	)
 	mustNot(t, html, "Urgent", "needs attention", "<script", "<img", "<details open")
 	order := []string{`id="fix-now"`, `id="fix-soon"`, `id="watching"`, `id="changes"`, `id="news"`, `id="health"`}
@@ -79,7 +80,7 @@ func TestAllClearAndEmpty(t *testing.T) {
 		}
 		pos = n
 	}
-	if !strings.Contains(html, "prefers-color-scheme: dark") || !strings.Contains(html, "script-src 'none'") {
+	if !strings.Contains(html, "prefers-color-scheme: dark") || !strings.Contains(html, csp) {
 		t.Fatal("theme or content security policy missing")
 	}
 	style := html[strings.Index(html, "<style>")+len("<style>") : strings.Index(html, "</style>")]
@@ -301,7 +302,7 @@ func TestPageForbidsRequestsAndLinksLeakNothing(t *testing.T) {
 		Product: "Linked", Installed: "1", What: "Affected", Fixed: "2", Links: []string{"https://example.com/advisory/CVE-5"}}, FirstSeen: at, LastSeen: at}}
 	html := render(t, in)
 	mustContain(t, html, `<meta http-equiv="Content-Security-Policy" content="default-src 'none';`,
-		"script-src 'none'", "connect-src 'none'", "img-src 'none'", "font-src 'none'", "form-action 'none'",
+		"script-src 'sha256-", "connect-src 'none'", "img-src 'none'", "font-src 'none'", "form-action 'none'",
 		`<a href="https://example.com/advisory/CVE-5" rel="noopener noreferrer" referrerpolicy="no-referrer">`)
 	mustNot(t, html, "<script", "<link", "@import", "url(")
 }

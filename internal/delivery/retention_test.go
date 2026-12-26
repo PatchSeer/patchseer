@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -16,7 +17,7 @@ func TestPruneDigestsDeletesOnlyOldDigests(t *testing.T) {
 	files := []string{"2026-07-01.md", "2026-07-30.md", "2026-07-31.md", "2026-10-27.md", "notes.md", "2026-07-02.md.bak",
 		"2026-07-03.txt", "URGENT.md", "x2026-07-04.md"}
 	for _, f := range files {
-		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("# Security digest "+strings.TrimSuffix(f, ".md")+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -58,6 +59,7 @@ func (f fakeInfo) IsDir() bool        { return f.mode.IsDir() }
 func (f fakeInfo) Sys() any           { return nil }
 
 func TestPruneDigestsNeverThroughALink(t *testing.T) {
+	all := func(string) bool { return true } // every file is PatchSeer's
 	var removed []string
 	remove := func(p string) error { removed = append(removed, p); return nil }
 	entries := func(string) ([]fs.DirEntry, error) {
@@ -69,7 +71,7 @@ func TestPruneDigestsNeverThroughALink(t *testing.T) {
 		}
 		return fakeInfo{filepath.Base(p), 0}, nil
 	}
-	if n, skipped := pruneDigests("D", pruneToday, linkedDir, entries, remove); n != 0 || len(removed) != 0 || skipped != "digest folder is a link or not a folder: retention skipped" {
+	if n, skipped := pruneDigests("D", pruneToday, linkedDir, entries, remove, all); n != 0 || len(removed) != 0 || skipped != "digest folder is a link or not a folder: retention skipped" {
 		t.Fatalf("a linked folder: %d deleted, %q removed, skipped %q", n, removed, skipped)
 	}
 	junction := func(p string) (fs.FileInfo, error) {
@@ -78,7 +80,7 @@ func TestPruneDigestsNeverThroughALink(t *testing.T) {
 		}
 		return fakeInfo{filepath.Base(p), 0}, nil
 	}
-	if n, _ := pruneDigests("D", pruneToday, junction, entries, remove); n != 0 || len(removed) != 0 {
+	if n, _ := pruneDigests("D", pruneToday, junction, entries, remove, all); n != 0 || len(removed) != 0 {
 		t.Fatalf("a junction: %d deleted", n)
 	}
 	linkedFile := func(p string) (fs.FileInfo, error) {
@@ -90,16 +92,16 @@ func TestPruneDigestsNeverThroughALink(t *testing.T) {
 		}
 		return fakeInfo{filepath.Base(p), 0}, nil
 	}
-	if n, skipped := pruneDigests("D", pruneToday, linkedFile, entries, remove); n != 1 || skipped != "" || len(removed) != 1 || filepath.Base(removed[0]) != "2026-07-02.md" {
+	if n, skipped := pruneDigests("D", pruneToday, linkedFile, entries, remove, all); n != 1 || skipped != "" || len(removed) != 1 || filepath.Base(removed[0]) != "2026-07-02.md" {
 		t.Fatalf("a linked digest file is never removed: %d deleted, %q removed, skipped %q", n, removed, skipped)
 	}
 	removed = nil
 	unlisted := func(string) ([]fs.DirEntry, error) { return nil, errors.New("denied") }
-	if n, skipped := pruneDigests("D", pruneToday, linkedFile, unlisted, remove); n != 0 || len(removed) != 0 || skipped != "digest folder could not be listed" {
+	if n, skipped := pruneDigests("D", pruneToday, linkedFile, unlisted, remove, all); n != 0 || len(removed) != 0 || skipped != "digest folder could not be listed" {
 		t.Fatalf("an unlistable folder: %d, skipped %q", n, skipped)
 	}
 	failing := func(string) error { return errors.New("in use") }
-	if n, _ := pruneDigests("D", pruneToday, linkedFile, entries, failing); n != 0 {
+	if n, _ := pruneDigests("D", pruneToday, linkedFile, entries, failing, all); n != 0 {
 		t.Fatalf("a removal that failed is not counted: %d", n)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"slices"
 	"time"
 
 	"github.com/patchseer/patchseer/internal/inventory"
@@ -47,7 +46,7 @@ func cmdOSVPreview(stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "reader %s: %d items read\n", r.Name(), len(res.Items))
 		items = append(items, res.Items...)
 	}
-	osvPreview(items, stdout)
+	osvPreview(inventory.KeepPrivate(items), stdout)
 	return 0
 }
 
@@ -64,20 +63,6 @@ func osvPreview(items []inventory.Item, w io.Writer) {
 		name, _ := textsafe.Clean(q.Name)
 		ver, _ := textsafe.Clean(v)
 		fmt.Fprintf(w, "  %s  %s  %s\n", eco, name, ver)
-	}
-	// The second 3b review's "declined to judge, 2": the readers cannot tell a linked package from
-	// the public one of the same name, so the user is asked to look (deviation 22).
-	fmt.Fprintln(w, `check: a package run as "npx -y <name>" that is your own linked package (npm link) is listed under that name above; unlink it or mark it private before the first real run`)
-	// 3d's "declined to judge, 2" (Question 60): uv's files do not record the index a tool came from,
-	// so a uv tool from a private index is sent by name; the user is asked, as for npm link.
-	sent := map[string]bool{}
-	for _, keys := range plan.Items {
-		for _, k := range keys {
-			sent[k] = true
-		}
-	}
-	if slices.ContainsFunc(items, func(it inventory.Item) bool { return it.Extra["env"] == "uv_tool" && sent[osv.ItemKey(it)] }) {
-		fmt.Fprintln(w, "check: a uv tool installed from a private index (uv tool install --index-url) is listed above under its own package names, because uv's files do not record the index; uninstall such a tool, or stop here, before the first real run")
 	}
 	fmt.Fprintf(w, "not sent: private %d, no version %d, not a registry name %d, ecosystem not checked %d\n",
 		plan.NotSent[osv.NotSentPrivate], plan.NotSent[osv.NotSentNoVersion], plan.NotSent[osv.NotSentNotRegistry],

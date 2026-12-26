@@ -36,8 +36,9 @@ func (p Product) NewerThanListed(installed string) bool {
 }
 
 func (p Product) evaluate(installed string) (v Verdict, fixed string, newer bool) {
+	p.Versions = plainRanges(p.Versions)
 	tracks, ambiguous, lowest := p.openTracks(installed)
-	unknown := false
+	unknown, fixedOn := false, false // fixedOn: inside "fixed from here on", unless a later line is affected again
 	for i, r := range p.Versions {
 		if tracks[i] { // the open-start ranges holding installed decide together, at the first one's turn
 			if ambiguous {
@@ -83,11 +84,18 @@ func (p Product) evaluate(installed string) (v Verdict, fixed string, newer bool
 			continue
 		} else {
 			// With a limit (rule 2).
-			if strings.Contains(limit, "*") || r.VersionType == "git" {
+			switch {
+			case r.VersionType == "git":
 				unknown = true
 				continue
+			case strings.Contains(limit, "*") && r.Status == "unaffected":
+				inside, ok = fromFix(installed, r.Version, limit)
+			case strings.Contains(limit, "*"):
+				unknown = true
+				continue
+			default:
+				inside, ok = within(installed, r, limit, orEqual)
 			}
-			inside, ok = within(installed, r, limit, orEqual)
 		}
 		if !ok {
 			unknown = true
@@ -105,7 +113,10 @@ func (p Product) evaluate(installed string) (v Verdict, fixed string, newer bool
 		case "affected":
 			return Affected, fixedFor(installed, r, orEqual), false
 		case "unaffected":
-			return NotAffected, "", false
+			if limit != "*" {
+				return NotAffected, "", false
+			}
+			fixedOn = true
 		default:
 			unknown = true
 		}
@@ -113,12 +124,21 @@ func (p Product) evaluate(installed string) (v Verdict, fixed string, newer bool
 	if unknown {
 		return Unknown, "", false
 	}
+	if fixedOn {
+		return NotAffected, "", false
+	}
 	// Question 24: outside every listed range, an absent or "unaffected" defaultStatus is not
 	// affected, "unknown" is possibly affected, "affected" is affected. (The strict schema reading,
 	// absent = unknown, would make almost every KEV match "check your version".) Amended
 	// 2026-10-22: "affected" is Unknown above every listed range when all are marked affected.
 	switch p.DefaultStatus {
 	case "", "unaffected":
+		if p.onlyFixes() {
+			if p.DefaultStatus != "" { // it names fixes and calls the rest unaffected: which is meant?
+				return Unknown, "", false
+			}
+			return Affected, p.nextFix(installed), false
+		}
 		return NotAffected, "", false
 	case "affected":
 		if p.newer(installed) {
@@ -127,6 +147,100 @@ func (p Product) evaluate(installed string) (v Verdict, fixed string, newer bool
 		return Affected, "", false
 	}
 	return Unknown, "", false // "unknown" (the ADP's default, probe finding 9) or anything else
+}
+
+// plainRanges turns a range written as text in the version field ("< 8.9.8", ">= 2.3.0, < 2.8.0",
+// "<= 2.3", "= 1.4": GitHub's CNA) into its bounds. Any other text stays as it is, and does not compare.
+func plainRanges(in []Range) []Range {
+	out := make([]Range, len(in))
+	for i, r := range in {
+		out[i] = r
+		if r.LessThan != "" || r.LessThanOrEqual != "" || r.VersionType == "git" || !strings.ContainsAny(r.Version, "<>=") {
+			continue
+		}
+		plain, lower, ok := r, "", true
+		plain.Version = ""
+		for _, part := range strings.Split(r.Version, ",") {
+			m := textBound.FindStringSubmatch(strings.TrimSpace(part))
+			switch {
+			case m == nil:
+				ok = false
+			case m[1] == ">=" && lower == "":
+				lower, _, _ = strings.Cut(m[2], "-rc") // from its release candidates on (Git): the line starts there
+			case m[1] == "<" && plain.LessThan == "" && plain.LessThanOrEqual == "":
+				plain.LessThan = m[2]
+			case m[1] == "<=" && plain.LessThan == "" && plain.LessThanOrEqual == "":
+				plain.LessThanOrEqual = m[2]
+			case m[1] == "=" && !strings.Contains(r.Version, ","):
+				plain.Version = m[2]
+			default:
+				ok = false
+			}
+		}
+		if limited := plain.LessThan != "" || plain.LessThanOrEqual != ""; limited {
+			plain.Version = lower
+			if lower == "" {
+				plain.Version = "0"
+			}
+		} else if plain.Version == "" {
+			ok = false
+		}
+		if end := plain.LessThan + plain.LessThanOrEqual; end != "" && ok { // "< 1.2, >= 2.0" holds nothing
+			c, comparable := compare(plain.Version, end)
+			ok = comparable && (c < 0 || c == 0 && plain.LessThanOrEqual != "")
+		}
+		if ok {
+			out[i] = plain
+		}
+	}
+	return out
+}
+
+// textBound is one bound of a range written as text.
+var textBound = regexp.MustCompile(`^(>=|<=|<|=)[ ]*v?([0-9][0-9A-Za-z.+-]*)$`)
+
+// fromFix reports whether installed is at or past fix and inside a limit with a star: "*" is every later
+// version, "153.*" the rest of that line.
+func fromFix(installed, fix, limit string) (inside, ok bool) {
+	c, ok := compare(installed, fix)
+	if !ok {
+		return false, false
+	}
+	if limit == "*" {
+		return c >= 0, true
+	}
+	m := series.FindStringSubmatch(limit)
+	if m == nil {
+		return false, false
+	}
+	in, ok := inSeries(installed, m[1], "", false)
+	return in && c >= 0, ok
+}
+
+// onlyFixes: the product lists nothing but unaffected ranges, one of them every version from there on
+// ("*"). That is how Mozilla writes "fixed in": what is outside is what the record is about.
+func (p Product) onlyFixes() bool {
+	open := false
+	for _, r := range p.Versions {
+		if r.Status != "unaffected" {
+			return false
+		}
+		open = open || r.LessThan == "*" || r.LessThanOrEqual == "*"
+	}
+	return open
+}
+
+// nextFix is the lowest fixed version above installed: the end of its own line, or of the next.
+func (p Product) nextFix(installed string) (fix string) {
+	for _, r := range p.Versions {
+		if c, ok := compare(installed, r.Version); !ok || c >= 0 {
+			continue
+		}
+		if c, ok := compare(r.Version, fix); fix == "" || ok && c < 0 {
+			fix = r.Version
+		}
+	}
+	return fix
 }
 
 // OnlyOlderSingles: the product lists single affected versions and nothing else (no limit, no series,

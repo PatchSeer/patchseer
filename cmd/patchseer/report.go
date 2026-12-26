@@ -1,14 +1,19 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/patchseer/patchseer/internal/delivery"
 	"github.com/patchseer/patchseer/internal/paths"
 	"github.com/patchseer/patchseer/internal/report"
 	"github.com/patchseer/patchseer/internal/runner"
+	"github.com/patchseer/patchseer/internal/settings"
 )
 
 // cmdReport rewrites report.html from the saved state and prints its path. It does not scan.
@@ -37,9 +42,9 @@ func cmdReport(args []string, stdout, stderr io.Writer, open func(string) error)
 		return 3
 	}
 	p = p.WithDigest(set.DigestFolder)
-	path, in, err := writePage(p, time.Now())
+	path, in, err := writePage(p, time.Now(), "")
 	if err != nil {
-		fmt.Fprintln(stderr, "report.html not written")
+		fmt.Fprintln(stderr, notWritten(err))
 		return 3
 	}
 	fmt.Fprintf(stdout, "report: %s\n", path)
@@ -64,14 +69,36 @@ func cmdReport(args []string, stdout, stderr io.Writer, open func(string) error)
 	return 0
 }
 
+// writeSettingsMistake says on the page why no scan runs: with a mistake in settings.json every run ends
+// before it looks at anything, and the page of the last good scan would stay as it was.
+func writeSettingsMistake(p paths.Paths, mistake error, stderr io.Writer) {
+	home, err := os.UserHomeDir()
+	if err == nil {
+		p = p.WithDigest(settings.DigestFolder(filepath.Join(p.Config, "settings.json"), home))
+		_, _, err = writePage(p, time.Now(), mistake.Error())
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, notWritten(err))
+	}
+}
+
+// notWritten says that there is no new page, and why when the user can do something about it.
+func notWritten(err error) string {
+	if errors.Is(err, delivery.ErrNotOurs) {
+		return "report.html not written: the digest folder holds another file of that name, and PatchSeer leaves it alone. Move that file, or choose another digest_folder in settings.json."
+	}
+	return "report.html not written"
+}
+
 // writePage writes report.html from the saved state, and returns its path and what it was made of.
-func writePage(p paths.Paths, now time.Time) (string, report.Input, error) {
+// problem is what is wrong with settings.json, when that is why no scan can run.
+func writePage(p paths.Paths, now time.Time, problem string) (string, report.Input, error) {
 	in := report.Load(p.State)
-	in.WingetIDs = report.WingetIDs(p.Config)
-	in.UpdateURLs = report.UpdateURLs(p.Config)
+	in.LoadConfig(p.Config)
 	in.Now = now
 	in.Loc = time.Local
 	in.Practice = p.Practice
+	in.SettingsProblem = problem
 	in.NextScan = runner.NextSlot(in.Now, in.Loc)
 	path, err := report.Write(p.Digest, in)
 	return path, in, err

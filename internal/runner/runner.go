@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/patchseer/patchseer/internal/delivery"
 	"github.com/patchseer/patchseer/internal/fetch"
 	"github.com/patchseer/patchseer/internal/inventory"
 	"github.com/patchseer/patchseer/internal/netgate"
@@ -44,6 +46,8 @@ func DefaultReaders(p paths.Paths, roots []string) []inventory.Reader {
 	home, _ := os.UserHomeDir()
 	launchers := inventory.ReadLauncherConfig(inventory.RealMachine())            // npm, bun, pnpm, pip: Question 20
 	goPrivate := inventory.GoPrivate(os.Getenv, inventory.RealMachine().ReadFile) // never a go env file on a share
+	// A requirements file may be installed into a registered Python, whose own pip.ini then decides.
+	ownPip := inventory.OwnPipPrivate(inventory.PythonRegistryPaths(), nil, os.ReadFile)
 	rd := []inventory.Reader{
 		inventory.RegistryPrograms{},
 		inventory.WindowsBuild{},
@@ -51,7 +55,7 @@ func DefaultReaders(p paths.Paths, roots []string) []inventory.Reader {
 		inventory.Winget{Run: inventory.RunCommand, LocalAppData: local, TempDir: os.TempDir(), // not p.State: see Winget.TempDir
 			SystemRoot: os.Getenv("SystemRoot")}, // asks whether App Installer is installed when winget.exe is missing (Question 44)
 		inventory.Lockfiles{Roots: roots, GoPrivate: goPrivate,
-			PipPrivateIndex: launchers.Pip, UvPrivateIndex: launchers.Uv, Npm: launchers.Npm},
+			PipPrivateIndex: launchers.Pip || ownPip, UvPrivateIndex: launchers.Uv, Npm: launchers.Npm},
 		inventory.ClaudeCodeCLI{AppData: os.Getenv("APPDATA"), Home: home, LocalAppData: local}, // LocalAppData: the desktop app's own builds (Question 49)
 		inventory.ClaudePlugins{Home: home},
 		inventory.MCPServers{Home: home, ProjectRoots: roots, Launchers: launchers,
@@ -256,9 +260,10 @@ func RunWith(ctx context.Context, p paths.Paths, env Env, version string) (Statu
 		}
 		all = append(all, res.Items...)
 	}
+	all = inventory.KeepPrivate(all) // it needs every reader's items
 	st.InventoryItems = len(all)
 
-	entries, err := translate.Load(filepath.Join(p.Config, "translations.json"))
+	entries, err := translate.LoadMerged(filepath.Join(p.Config, "translations.json"))
 	if err != nil {
 		run.fail("translations_invalid", "translations.json invalid: run patchseer translations draft and check the file")
 	}
@@ -393,7 +398,10 @@ func RunWith(ctx context.Context, p paths.Paths, env Env, version string) (Statu
 		}
 	}
 	if env.Match != nil { // URGENT.md is rewritten by every run, offline ones included (spec §7.4)
-		if err := writeUrgent(p, matched, st.Outcome != "interrupted_by_sleep", start, env.Match.Loc, &st); err != nil {
+		if err := writeUrgent(p, matched, st.Outcome != "interrupted_by_sleep", start, env.Match.Loc, &st); errors.Is(err, delivery.ErrNotOurs) {
+			st.Outcome = "failed" // the run's own record is still written, and says why
+			run.fail("urgent_not_written", "URGENT.md not written: "+err.Error())
+		} else if err != nil {
 			return st, err
 		}
 	}
@@ -434,7 +442,11 @@ func RunWith(ctx context.Context, p paths.Paths, env Env, version string) (Statu
 		st.Notes = append(st.Notes, "runs.json not written: this run is missing from the run history")
 	}
 	if pageErr != nil {
-		st.Notes = append(st.Notes, "report.html not written")
+		note := "report.html not written"
+		if errors.Is(pageErr, delivery.ErrNotOurs) {
+			note += ": " + pageErr.Error()
+		}
+		st.Notes = append(st.Notes, note)
 	}
 	return st, state.WriteJSON(filepath.Join(p.State, "status.json"), st)
 }

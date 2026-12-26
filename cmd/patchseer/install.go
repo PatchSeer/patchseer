@@ -214,7 +214,7 @@ func cmdInstall(stdin io.Reader, stdout, stderr io.Writer, env installEnv) int {
 	}
 	fmt.Fprintln(stdout, `Added "PatchSeer report" to the Start menu.`)
 
-	fmt.Fprintln(stdout, "Running the first scan (a few minutes; keep this window open)...")
+	fmt.Fprintln(stdout, "Running the first scan (up to 10 minutes on a new PC; keep this window open)...")
 	if code := env.runFirstScan(exe); code != 0 {
 		fmt.Fprintf(stdout, "The first scan did not finish cleanly (exit %d); the scheduled task tries again at the next slot.\n", code)
 	}

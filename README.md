@@ -14,6 +14,18 @@ security feeds and advisories, and tells you which ones are about something you 
 It is read-only towards your PC: it never installs, updates, uninstalls or changes anything. It uses
 no AI, and it has no account, no server and no telemetry.
 
+## What it can and cannot check
+
+- **Checked on every PC:** Windows itself, extensions in Chrome, Edge, Brave and VS Code, npm, Python, Go and Rust
+  packages, Claude Code and MCP servers.
+- **Checked by name:** about 30 common programs, from a list that comes with PatchSeer (browsers, 7-Zip, WinRAR, VLC,
+  Notepad++, Adobe Acrobat, TeamViewer and more: [the list](internal/translate/shared.json)).
+- **Everything else is "not checked yet".** The report counts those programs and names them, and it does not say
+  "All clear" while there are any. **Microsoft Office is one of them.** You can ask for a program to be added.
+- **One Windows account.** Programs that another account on the same PC installed only for itself are not seen.
+
+"Nothing to fix" means that no published advisory PatchSeer knows matches what it could check. It is not an antivirus.
+
 Windows only, for now.
 
 ## What leaves your PC
@@ -28,6 +40,13 @@ Your list of software is never sent anywhere, with these exceptions only:
    tell a DNS failure apart from other failures.
 4. **Phone pushes are off unless you turn them on.** If you do, a short generic text goes to the push
    address you chose: how many new urgent items there are, never which programs.
+
+**One case PatchSeer cannot know:** a Python package you installed with a private index given only on the command line
+(`pip install --index-url ...`). pip does not write that down, so the package's name and version are looked up like any
+other. An index set in pip's, uv's or pipx's own files is recognised, and those packages are never asked about.
+
+To list your programs, PatchSeer runs Windows' own `winget`, which downloads its package index from Microsoft, as it
+does whenever it is used.
 
 Once a day PatchSeer also asks GitHub which version of PatchSeer is the newest (after a failed try, again at the
 next scan). That request says nothing about
@@ -48,11 +67,12 @@ fixed text from every copy, whichever version it is), and it never tries to get 
 That is all. It copies itself to `%LOCALAPPDATA%\PatchSeer\bin\`, registers a scheduled task named
 `PatchSeer` that scans every 6 hours with no window, for your account only (no admin rights), sets up
 its pop-ups (one registry key for your account, holding the name they show), adds **PatchSeer report** to
-the Start menu, runs the first scan and opens the report. You can delete the
+the Start menu, runs the first scan and opens the report. The first scan has much to download and
+takes up to 10 minutes, the next few about 3 minutes each, and later ones well under a minute. You can delete the
 downloaded file afterwards. The same from a console is `patchseer install`.
 
 Results land in `%USERPROFILE%\security-digest\`: `URGENT.md`, a dated digest each day, and
-`report.html`. Running the installed `patchseer.exe` with no arguments lists every command.
+`report.html`. A file of yours that has one of these names is left alone. Running the installed `patchseer.exe` with no arguments lists every command.
 
 **To update**, when the report says a newer PatchSeer is out: download `patchseer.exe` from the
 [latest release](../../releases/latest), check its hash, and double-click it. It names the version you have and the
@@ -103,7 +123,7 @@ that pop-ups are off, in case that was not on purpose.
 
 It removes the scheduled task, the pop-up registration, the Start menu entry and the program. A second question (default no)
 offers to delete PatchSeer's saved state and its own files in the digest folder (`URGENT.md`,
-`report.html` and the dated digests); your other files there are never touched.
+`report.html` and the dated digests that it wrote); your other files there are never touched.
 
 ## "Windows protected your PC" and antivirus warnings
 

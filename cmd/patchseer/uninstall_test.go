@@ -30,9 +30,9 @@ func newFakeUninstall(t *testing.T) *fakeUninstall {
 		filepath.Join(f.root(), "config", "settings.json"):         "{\"schema\": \"patchseer-settings@2\", \"scheduled_window\": \"hidden\"}\n",
 		filepath.Join(f.root(), "state", "status.json"):            "{}",
 		filepath.Join(f.appData, filepath.FromSlash(startMenuRel)): "[InternetShortcut]\r\n",
-		filepath.Join(f.digest(), "2026-12-13.md"):                 "digest",
-		filepath.Join(f.digest(), "URGENT.md"):                     "urgent",
-		filepath.Join(f.digest(), "report.html"):                   "page",
+		filepath.Join(f.digest(), "2026-12-13.md"):                 "# Security digest 2026-12-13\n",
+		filepath.Join(f.digest(), "URGENT.md"):                     "# Urgent security items\n",
+		filepath.Join(f.digest(), "report.html"):                   ownPage,
 		filepath.Join(f.digest(), "notes.txt"):                     "the user's",
 		filepath.Join(f.digest(), "2026-12-13-mine.md"):            "the user's",
 	}
@@ -64,6 +64,9 @@ func newFakeUninstall(t *testing.T) *fakeUninstall {
 	}
 	return f
 }
+
+// ownPage is how a page PatchSeer wrote begins.
+const ownPage = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none'">`
 
 const startMenuRel = "Microsoft/Windows/Start Menu/Programs/PatchSeer report.url"
 
@@ -191,6 +194,24 @@ func TestUninstallLeavesTheUsersFiles(t *testing.T) {
 	}
 	if exists(f.root()) {
 		t.Fatal("%LOCALAPPDATA%\\PatchSeer is still there")
+	}
+}
+
+// The digest folder may be the user's own notes folder, with notes named like digests (R10): they stay, and are named.
+func TestUninstallLeavesForeignNotes(t *testing.T) {
+	f := newFakeUninstall(t)
+	for _, name := range []string{"2020-01-01.md", "2020-01-02.md", "2020-01-03.md", "2020-01-04.md", "URGENT.md"} {
+		os.WriteFile(filepath.Join(f.digest(), name), []byte("the user's"), 0o600)
+	}
+	code, out, errb := f.run("y\ny\n")
+	if code != 0 { // leaving them is right, not a failure
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	if got := strings.Join(digestNames(t, f.digest()), ","); got != "2020-01-01.md,2020-01-02.md,2020-01-03.md,2020-01-04.md,2026-12-13-mine.md,URGENT.md,notes.txt" {
+		t.Errorf("digest folder holds %s", got)
+	}
+	if want := "Left 5 files there that PatchSeer did not write: 2020-01-01.md, 2020-01-02.md, 2020-01-03.md and 2 more."; !strings.Contains(out, want) || !strings.Contains(out, "Deleted 2 of PatchSeer's own files") {
+		t.Errorf("output:\n%s", out)
 	}
 }
 

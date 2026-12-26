@@ -69,3 +69,11 @@ func TestUrgentMarkdownShowsEPSS(t *testing.T) { // milestone 3c: the score that
 		t.Fatalf("one EPSS line, three decimals, only on the scored item:\n%s", got)
 	}
 }
+
+// Before any scan has finished its checks, an empty list is not good news (whole-program review R5).
+func TestUrgentMarkdownNothingCheckedYet(t *testing.T) {
+	got := string(UrgentMarkdown(at, nil, nil, time.Time{}, true, time.UTC))
+	if want := "# Urgent security items\n\nNot checked yet: no scan has finished its checks. This is not an all-clear.\n"; got != want {
+		t.Errorf("got %q", got)
+	}
+}

@@ -171,3 +171,12 @@ func TestAdvisoryCardBecomesTheCVEs(t *testing.T) {
 		t.Errorf("came back because %q, want %q", r.SetAside.Ended, findings.EndedFix)
 	}
 }
+
+// A document that never arrived is a blank entry: it is not a check (whole-program review R3).
+func TestWindowsBlankDocumentsAreNotExamined(t *testing.T) {
+	blank := map[string]records.MSRCEntry{"2026/msrc_cve-2026-1.json": {Failures: 1}, "2026/msrc_cve-2026-2.json": {Failures: records.MSRCMaxFailures}}
+	_, cov := Windows(win("28000.1835", "windows11", "x64"), blank, nil)
+	if cov.Examined != 0 || cov.Status != StatusNotFullyChecked || !slices.Contains(cov.Causes, "msrc_no_documents") || cov.Limits["msrc_document_given_up"] != 1 || cov.Read[""] {
+		t.Errorf("%+v", cov)
+	}
+}

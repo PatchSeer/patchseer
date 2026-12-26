@@ -12,8 +12,8 @@ import (
 )
 
 // DockerEngine reads the engine bundled with Docker Desktop (spec §4.1 as amended for milestone
-// 3d): resources\componentsVersion.json names engineVersion beside the app's own version (probe
-// 2026-10-23: 29.9.2 inside 4.96.2), so moby's advisories are compared with the engine, not the
+// 3d): resources\componentsVersion.json names engineVersion beside the app's own version,
+// and the two differ, so moby's advisories are compared with the engine, not the
 // app. The CLI's version is a separate key and is never read. Nothing is run.
 type DockerEngine struct {
 	LocalAppData string // the per-user install: <LocalAppData>\Programs\DockerDesktop

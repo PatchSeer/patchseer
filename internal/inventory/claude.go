@@ -307,6 +307,7 @@ func (m MCPServers) Read(ctx context.Context) Result {
 	}
 	res.Empty = res.Count == 0 && (declared || projectsOnly) && allRead
 	m.applyLaunchers(res.Items, files)
+	m.applyNpmLinks(res.Items)
 	m.applyNpxCache(&res)
 	return res
 }

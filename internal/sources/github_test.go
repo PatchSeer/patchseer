@@ -81,6 +81,20 @@ func TestGitHubRateLimitedAndStale(t *testing.T) {
 // Final review, Important 2: a repo the first run never reached (budget reserve) has not been
 // "unchecked for 48 hours": no backbone-down, no phone push. It becomes stale 48 h after the
 // source was first tried. (A repo that WAS reached and failed is stale at once: see the 404 test.)
+func TestGitHubRepoCheckedInTheFutureIsAskedFirst(t *testing.T) { // R6, 2026-12-25
+	var asked []string
+	prev := Health{Since: t0.Add(-100 * time.Hour), Repos: map[string]time.Time{}}
+	for _, r := range ghSource.Repos {
+		prev.Repos[r] = t0.Add(-time.Hour)
+	}
+	prev.Repos["c/three"] = t0.Add(30 * 24 * time.Hour)
+	d := Deps{Get: githubFake(59, nil, true, &asked), Now: func() time.Time { return t0 }}
+	o := collectGitHub(context.Background(), ghSource, prev, d)
+	if len(asked) != 1 || !strings.Contains(asked[0], "c/three") || o.Health.StaleRepos != 1 {
+		t.Fatalf("asked %v, health %+v", asked, o.Health)
+	}
+}
+
 func TestGitHubNeverReachedRepoIsNotStaleUntil48h(t *testing.T) {
 	var asked []string
 	d := Deps{Get: githubFake(13, nil, false, &asked), Now: func() time.Time { return t0 }}

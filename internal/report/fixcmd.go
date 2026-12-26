@@ -136,7 +136,7 @@ func nextScan(in Input, loc *time.Location) (note, command string) {
 		return asked + ".", ""
 	}
 	return asked + ", at " + in.NextScan.In(loc).Format("15:04") + " (or when this computer wakes, if it was asleep then). " +
-		"To check now, paste this into PowerShell, wait for its window to close, then refresh this page:", RunNowCommand
+		"To check now, paste this into PowerShell, wait a few minutes (a scan may show no window), then refresh this page:", RunNowCommand
 }
 
 // scheduled says whether any run on record was started by the schedule.

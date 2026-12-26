@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/patchseer/patchseer/internal/delivery"
 	"github.com/patchseer/patchseer/internal/legacy"
 	"github.com/patchseer/patchseer/internal/settings"
 )
@@ -171,11 +172,14 @@ func cmdUninstall(stdin io.Reader, stdout, stderr io.Writer, env uninstallEnv) i
 				fmt.Fprintf(stdout, "Deleted PatchSeer's saved state, %s.\n", rootShown)
 			}
 		}
-		n, left := removeDigestFiles(digest)
+		n, left, foreign := removeDigestFiles(digest)
 		fmt.Fprintf(stdout, "Deleted %d of PatchSeer's own files in %s; your other files there are untouched.\n", n, shownUnder(digest, env.home))
 		for _, name := range left {
 			fmt.Fprintf(stdout, "The digest folder holds a link or folder named %s: left as it is.\n", name)
 			ok = false
+		}
+		if len(foreign) > 0 { // the user's own notes: leaving them is right, not a failure
+			fmt.Fprintf(stdout, "Left %s there that PatchSeer did not write: %s.\n", files(len(foreign)), someOf(foreign, 3))
 		}
 	} else if digestErr == nil {
 		fmt.Fprintf(stdout, "Kept PatchSeer's saved state (%s) and the digest folder.\n", rootShown)
@@ -330,25 +334,29 @@ func removePlainTree(dir, keep string) error {
 }
 
 // removeDigestFiles deletes PatchSeer's own files in the digest folder: URGENT.md, report.html and
-// the YYYY-MM-DD.md digests, each only when it is a plain file. It never deletes the folder, and
-// never reads into a folder or link. It gives how many it deleted and the names it left.
-func removeDigestFiles(dir string) (int, []string) {
+// the YYYY-MM-DD.md digests, each only when it is a plain file that PatchSeer wrote (delivery.Ours). It
+// never deletes the folder, and never reads into a folder or link. It gives how many it deleted, the
+// names it could not delete, and the names that are the user's own files.
+func removeDigestFiles(dir string) (n int, left, foreign []string) {
 	fi, err := os.Lstat(dir)
 	if err != nil || isLink(fi) || !fi.IsDir() {
-		return 0, nil
+		return 0, nil, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return 0, nil
+		return 0, nil, nil
 	}
-	n := 0
-	var left []string
 	for _, e := range entries {
 		name := e.Name()
 		if name != "URGENT.md" && name != "report.html" && !digestName.MatchString(name) {
 			continue
 		}
-		removed, err := removePlainFile(filepath.Join(dir, name))
+		path := filepath.Join(dir, name)
+		if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() && !delivery.OursAt(path) {
+			foreign = append(foreign, name)
+			continue
+		}
+		removed, err := removePlainFile(path)
 		if err != nil {
 			left = append(left, name)
 			continue
@@ -357,5 +365,20 @@ func removeDigestFiles(dir string) (int, []string) {
 			n++
 		}
 	}
-	return n, left
+	return n, left, foreign
+}
+
+func files(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
+}
+
+// someOf is the first few names, and how many more there are.
+func someOf(names []string, few int) string {
+	if len(names) <= few {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:few], ", "), len(names)-few)
 }

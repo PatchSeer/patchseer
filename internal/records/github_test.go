@@ -50,4 +50,7 @@ func TestMergeGHSADropsReposNotListedAndCountsStale(t *testing.T) {
 	if _, st := MergeGHSA(map[string]RepoAdvisories{"a/b": {FetchedAt: t0.Add(-47 * time.Hour)}}, nil, []string{"a/b"}, t0); st.Stale != 0 {
 		t.Fatalf("47 h is not stale: %+v", st)
 	}
+	if _, st := MergeGHSA(map[string]RepoAdvisories{"a/b": {FetchedAt: t0.Add(30 * 24 * time.Hour)}, "c/d": {FetchedAt: t0}}, nil, []string{"a/b", "c/d"}, t0); st.Stale != 1 {
+		t.Fatalf("a list fetched in the future is stale, one fetched now is not: %+v", st)
+	}
 }

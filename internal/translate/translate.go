@@ -24,6 +24,13 @@ type AdvisoryName struct {
 	Product string `json:"product"`
 }
 
+// KnownFix is the version that fixed a CVE, read from the program maker's own bulletin, for a record
+// that gives no version PatchSeer can compare. It decides only there (match.settle).
+type KnownFix struct {
+	CVE   string `json:"cve"`
+	Fixed string `json:"fixed"`
+}
+
 type Entry struct {
 	Key           string         `json:"key"`
 	WindowsNames  []string       `json:"windows_names,omitempty"`
@@ -36,15 +43,18 @@ type Entry struct {
 	Reason        string         `json:"reason,omitempty"`
 	Confirmed     string         `json:"confirmed,omitempty"`
 	FirstSeen     string         `json:"first_seen,omitempty"`
-	WingetID      string         `json:"winget_id,omitempty"`  // the winget package that updates it (report page)
+	WingetID      string         `json:"winget_id,omitempty"` // the winget package that updates it (report page)
+	KnownFixes    []KnownFix     `json:"known_fixes,omitempty"`
 	UpdateURL     string         `json:"update_url,omitempty"` // its maker's download page, offered when winget has no update (report page)
 }
 
 type Coverage struct {
-	Watched            int      `json:"watched"`
-	Ignored            int      `json:"ignored"`
-	AutoIgnored        int      `json:"auto_ignored"`
-	NeedsMapping       int      `json:"needs_mapping"`
+	Watched      int `json:"watched"`
+	Ignored      int `json:"ignored"`
+	AutoIgnored  int `json:"auto_ignored"`
+	NeedsMapping int `json:"needs_mapping"`
+	// NewsOnly are watched entries with no advisory names: followed in the news, checked by no matcher.
+	NewsOnly           int      `json:"news_only"`
 	OldestUnmappedDays int      `json:"oldest_unmapped_days"`
 	Unmapped           []string `json:"-"` // keys; kept out of status.json (they name software)
 }
@@ -254,6 +264,8 @@ func CoverageOf(items []inventory.Item, entries []Entry, firstSeen map[string]st
 		}
 		counted[k] = true
 		switch e, ok := byKey[k]; {
+		case ok && e.Status == "watched" && len(e.AdvisoryNames) == 0:
+			c.NewsOnly++
 		case ok && e.Status == "watched":
 			c.Watched++
 		case ok && e.Status == "ignored":
@@ -271,6 +283,28 @@ func CoverageOf(items []inventory.Item, entries []Entry, firstSeen map[string]st
 		}
 	}
 	return c
+}
+
+// Unchecked names the programs no matcher can check, by display name, each once and sorted: those
+// CoverageOf counts in NeedsMapping and NewsOnly. An ignored one was the user's own choice.
+func Unchecked(items []inventory.Item, entries []Entry) []string {
+	checked := map[string]bool{}
+	for _, e := range entries {
+		if e.Status == "ignored" || e.Status == "watched" && len(e.AdvisoryNames) > 0 {
+			checked[e.Key] = true
+		}
+	}
+	var out []string
+	for _, it := range items {
+		k := Key(it.Name, it.Publisher)
+		if needs, _ := needsEntry(it); !needs || checked[k] {
+			continue
+		}
+		checked[k] = true
+		out = append(out, it.Name)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Load reads and validates config\translations.json. A missing file is not an error.

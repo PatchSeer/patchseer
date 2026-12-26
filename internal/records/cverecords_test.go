@@ -212,3 +212,18 @@ func TestBackfillRefusesARecordForAnotherCVE(t *testing.T) {
 		t.Fatalf("stored %v stat %+v", got, st)
 	}
 }
+
+// A record fetched "in the future" (the clock was wrong once) is asked for again, like an old one (R6, 2026-12-25).
+func TestRecordFromTheFutureIsAskedAgain(t *testing.T) {
+	k := kev("CVE-2026-1001", "2026-10-01", "CVE-2026-1002", "2026-10-01", "CVE-2026-1003", "2026-10-01")
+	have := map[string]CVEEntry{
+		"CVE-2026-1001": {Record: advisory.CVERecord{ID: "CVE-2026-1001"}, FetchedAt: now.Add(30 * 24 * time.Hour)},
+		"CVE-2026-1002": {FetchedAt: now.Add(30 * 24 * time.Hour), NoRecord: true},
+		"CVE-2026-1003": {Record: advisory.CVERecord{ID: "CVE-2026-1003"}, FetchedAt: now},
+	}
+	f := &fakeRecords{}
+	Backfill(context.Background(), k, have, f.get, now, 10, noPace)
+	if !slices.Equal(idsAsked(f), []string{"CVE-2026-1001", "CVE-2026-1002"}) {
+		t.Fatalf("asked %v", idsAsked(f))
+	}
+}

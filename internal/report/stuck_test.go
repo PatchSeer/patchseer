@@ -144,11 +144,14 @@ func TestUpdateURLsKeepsOnlyHTTPS(t *testing.T) {
 		entry("noid", "", acmePage),
 		entry("nolink", "A.None", ""),
 	}, ",")+"]"), 0o600)
-	if got := UpdateURLs(dir); len(got) != 1 || got["acme.acmedesktop"] != acmePage {
-		t.Errorf("got %v", got)
+	alone := UpdateURLs(t.TempDir()) // no list of the user's own: the shared one's
+	if got := UpdateURLs(dir); len(got) != len(alone)+1 || got["acme.acmedesktop"] != acmePage {
+		t.Errorf("got %v, the shared list alone gives %v", got, alone)
 	}
-	if got := UpdateURLs(t.TempDir()); len(got) != 0 {
-		t.Errorf("no config: got %v", got)
+	for id, link := range alone {
+		if !strings.HasPrefix(link, "https://") {
+			t.Errorf("%s: %q", id, link)
+		}
 	}
 }
 

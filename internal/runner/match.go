@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -50,6 +51,9 @@ type DeliveryState struct {
 const (
 	recordsBudget, recordsEvery = 400, 250 * time.Millisecond // 4 a second
 	msrcBudget, msrcEvery       = 300, 200 * time.Millisecond // 5 a second
+	// A new PC has about 4,170 documents to read: with more than twice the budget waiting, a scan reads
+	// up to 1,200, and stops after 4 minutes so that a slow line leaves time for the package check.
+	msrcCatchUp, msrcCatchUpFor = 1200, 4 * time.Minute
 	osvBudget, osvEvery         = 500, 100 * time.Millisecond // 10 a second
 	msrcChangesSource           = "msrc-csaf-changes"
 	githubSource, nodeSource    = "gh-advisories", "node-security-wg"
@@ -106,6 +110,21 @@ type matchInputsParsed struct {
 	msAdvisories map[string]advisory.MSAdvisory
 	msProducts   []advisory.MSProduct
 	msNamed      map[string]bool // the advisories that name any product
+}
+
+// atMost is pace until limit of awake time has gone by, and then an error, which ends the fetch loop
+// it paces. A clock that cannot be read sets no limit: the run's own 15 minutes still do.
+func atMost(clock Clock, limit time.Duration, pace func(context.Context) error) func(context.Context) error {
+	start, err := clock.Awake()
+	if err != nil {
+		return pace
+	}
+	return func(ctx context.Context) error {
+		if now, err := clock.Awake(); err == nil && now-start >= limit {
+			return errors.New("this step's time is used up")
+		}
+		return pace(ctx)
+	}
 }
 
 // runMatch is the match step (spec §6): after the sources step, only when the network is up. It
@@ -192,7 +211,17 @@ func runMatch(ctx context.Context, p paths.Paths, env Env, st *Status, run *fail
 	if refused > 0 {
 		st.Notes = append(st.Notes, fmt.Sprintf("%d MSRC change row(s) refused: not a document path", refused))
 	}
-	docs, mst := records.FetchMSRC(ctx, queue, changed, m.msrc, d.Get, now, msrcBudget, d.Pace(msrcEvery))
+	budget := msrcBudget
+	if len(queue) > 2*msrcBudget {
+		budget = msrcCatchUp
+	}
+	docs, mst := records.FetchMSRC(ctx, queue, changed, m.msrc, d.Get, now, budget, atMost(env.Clock, msrcCatchUpFor, d.Pace(msrcEvery)))
+	listed := len(docs) // read or tried, and those still waiting for a first read
+	for _, path := range queue {
+		if _, ok := docs[path]; !ok {
+			listed++
+		}
+	}
 	records.PruneMSRC(docs, now, wanted)
 	m.msrc = docs
 
@@ -255,7 +284,7 @@ func runMatch(ctx context.Context, p paths.Paths, env Env, st *Status, run *fail
 		for key, g := range ghSrc.RepoWhenInstalled {
 			r := sources.RepoOf(key)
 			stored, ok := m.github[r]
-			fresh := ok && now.Sub(stored.FetchedAt) <= records.RepoStaleAfter
+			fresh := ok && stored.Fresh(now)
 			repos[key] = match.RepoInput{Gate: g, Stored: stored, Fresh: fresh}
 			repoAvailable["gh-advisories:"+r] = fresh
 		}
@@ -267,6 +296,12 @@ func runMatch(ctx context.Context, p paths.Paths, env Env, st *Status, run *fail
 	utc := now.UTC()
 	midnight := time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
 	floor := midnight.AddDate(0, 0, -1-bundleLookbackDays).Format(time.DateOnly)
+	for id, r := range m.programRecords { // stored before days were kept: as new as the last day read
+		if r.Day == "" {
+			r.Day = m.ms.BundleDay
+			m.programRecords[id] = r
+		}
+	}
 	if !slices.Contains(st.FailedBecause, "translations_invalid") {
 		watched := []string{}
 		for _, e := range entries {
@@ -330,16 +365,7 @@ func runMatch(ctx context.Context, p paths.Paths, env Env, st *Status, run *fail
 			bundleFailed = true
 			break
 		}
-		for id, r := range kept {
-			m.programRecords[id] = match.ProgramRecord{Record: r, Seen: now}
-		}
-		// A kept record later REJECTED is replaced, never deleted: Records reads it and finds
-		// nothing, so its item resolves under the read rule (3c minor M2).
-		for _, id := range rejected {
-			if _, ok := m.programRecords[id]; ok {
-				m.programRecords[id] = match.ProgramRecord{Record: advisory.CVERecord{ID: id, State: "REJECTED"}, Seen: now}
-			}
-		}
+		storeBundleDay(m.programRecords, day, kept, rejected, now)
 		m.ms.BundleDay, m.ms.BundleFailedRuns = day, 0
 		bundleRead++
 		bundleKept += len(kept)
@@ -401,6 +427,14 @@ func runMatch(ctx context.Context, p paths.Paths, env Env, st *Status, run *fail
 		told = match.WithExploited(docs, in.msAdvisories)
 	}
 	wf, wc := match.Windows(all, told, kevMap)
+	if wc.Status != match.StatusNotPresent {
+		if mst.Pending > 0 || mst.RateLimited {
+			wc.Cause("msrc_documents_pending")
+		}
+		if mst.Failed > 0 {
+			wc.Cause("msrc_documents_failed")
+		}
+	}
 	add(wf, wc)
 	// Microsoft's advisories need both lists: the products alone do not say whether a flaw is exploited.
 	advisoriesRead := in.avail[match.MSAdvisoriesSource] && in.avail[match.MSProductsSource]
@@ -470,12 +504,15 @@ func runMatch(ctx context.Context, p paths.Paths, env Env, st *Status, run *fail
 		// was examined, so nothing from that reader resolves this run (Question 42, 3b minor m8).
 		readerOK[v.Reader] = (v.Status == "ok" || v.Status == "empty" || v.Status == "not_present") && v.Unread == 0
 	}
-	// No watched translation entry (the list failed to load, or is missing): the programs the list
-	// names were not looked at, so nothing found through it clears (second review I7). Browser
-	// findings share the programs reader but not the list, so this is an input, not the reader.
-	watching := false
+	// The user's own list failed to load: the programs it names were not looked at, so nothing found
+	// through a list clears (second review I7). Browser findings share the programs reader but not the
+	// list, so this is an input, not the reader. The shared list always loads, so whether an installed
+	// program was looked at is asked per program: decided holds those the list watches or ignores.
+	decided := map[string]bool{}
 	for _, e := range entries {
-		watching = watching || e.Status == "watched"
+		if e.Status == "watched" || e.Status == "ignored" {
+			decided["program:"+e.Key] = true
+		}
 	}
 	// The view is gone, not the product (second review I8): nothing those readers found before clears.
 	if env.Settings.MissingRoots > 0 {
@@ -490,7 +527,7 @@ func runMatch(ctx context.Context, p paths.Paths, env Env, st *Status, run *fail
 		"msrc-docs":    changesExamined && mst.Pending == 0 && mst.Failed == 0 && !mst.RateLimited,
 		"update-check": notAnswered == 0,
 		"kev":          in.avail["kev"],
-		"translations": watching,
+		"translations": !slices.Contains(st.FailedBecause, "translations_invalid"),
 		"cve-bundle":   programRecordsOK, // the stored records are re-matched every run
 	}
 	for id, ok := range in.avail {
@@ -557,7 +594,8 @@ func runMatch(ctx context.Context, p paths.Paths, env Env, st *Status, run *fail
 			return false
 		}
 		for _, input := range r.Inputs {
-			if !available[input] || input == "osv" && unsent[r.Item] {
+			if !available[input] || input == "osv" && unsent[r.Item] ||
+				input == "translations" && installed[r.Item] && !decided[r.Item] {
 				return false
 			}
 		}
@@ -600,7 +638,7 @@ func runMatch(ctx context.Context, p paths.Paths, env Env, st *Status, run *fail
 	epssPath := filepath.Join(p.State, "epss.csv.gz")
 	var epssBody []byte
 	epssFailed := false
-	if now.Sub(m.ms.EPSS.FetchedAt) >= epssEvery {
+	if age := now.Sub(m.ms.EPSS.FetchedAt); age < 0 || age >= epssEvery {
 		var err error
 		m.ms.EPSS, epssBody, err = records.FetchEPSS(ctx, d.Get, epssPath, m.ms.EPSS, now)
 		if err != nil {
@@ -648,7 +686,7 @@ func runMatch(ctx context.Context, p paths.Paths, env Env, st *Status, run *fail
 	st.OSV = &sum
 	st.Records = &RecordsSummary{KEVListed: bst.Listed, KEVStored: len(recs), KEVFetched: bst.Fetched, KEVPending: bst.Pending,
 		KEVRateLimited: bst.RateLimited, KEVGivenUp: bst.GivenUp, MSRCQueued: mst.Queued, MSRCFetched: mst.Fetched, MSRCPending: mst.Pending,
-		MSRCFailed: mst.Failed, MSRCStored: len(docs), MSAdvisories: len(in.msAdvisories), MSAdvisoryProducts: len(in.msProducts),
+		MSRCFailed: mst.Failed, MSRCStored: len(docs), MSRCListed: listed, MSAdvisories: len(in.msAdvisories), MSAdvisoryProducts: len(in.msProducts),
 		GitHubRepos: ghStat.Repos, GitHubUpdated: ghStat.Updated, GitHubFailed: ghStat.Failed, GitHubStale: ghStat.Stale, GitHubNotGated: notGated,
 		BundleDay: m.ms.BundleDay, BundleDaysRead: bundleRead, BundleKept: bundleKept, BundleFailedRuns: m.ms.BundleFailedRuns,
 		BundleMissedDays: missed, BundleNotYet: bundleNotYet, ProgramRecords: len(m.programRecords)}
@@ -902,6 +940,7 @@ type RecordsSummary struct {
 	MSRCPending    int  `json:"msrc_pending"`
 	MSRCFailed     int  `json:"msrc_failed"`
 	MSRCStored     int  `json:"msrc_stored"`
+	MSRCListed     int  `json:"msrc_listed"` // stored, and still waiting for a first read
 	// Microsoft's advisories read this run, and the Windows editions they name as affected.
 	MSAdvisories       int `json:"ms_advisories"`
 	MSAdvisoryProducts int `json:"ms_advisory_products"`
@@ -948,4 +987,21 @@ type MatchState struct {
 	// key not among them is newly watched, and the bundle's last days are read again for it. Stored
 	// as [] when nothing is watched, so null (a match.json from before milestone 3d) means unknown.
 	WatchedKeys []string `json:"watched_keys"`
+}
+
+// storeBundleDay puts one bundle day's records into the store. A day that is read again is older than some
+// of what is stored, and never replaces a record of a later day (2026-12-25).
+func storeBundleDay(recs map[string]match.ProgramRecord, day string, kept map[string]advisory.CVERecord, rejected []string, now time.Time) {
+	for id, r := range kept {
+		if recs[id].Day <= day {
+			recs[id] = match.ProgramRecord{Record: r, Seen: now, Day: day}
+		}
+	}
+	// A kept record later REJECTED is replaced, never deleted: Records reads it and finds
+	// nothing, so its item resolves under the read rule (3c minor M2).
+	for _, id := range rejected {
+		if old, ok := recs[id]; ok && old.Day <= day {
+			recs[id] = match.ProgramRecord{Record: advisory.CVERecord{ID: id, State: "REJECTED"}, Seen: now, Day: day}
+		}
+	}
 }

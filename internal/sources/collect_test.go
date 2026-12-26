@@ -88,6 +88,16 @@ func TestDue(t *testing.T) {
 	if !Due(bleeping, Health{}, t0) {
 		t.Fatal("a never-tried source is due")
 	}
+	// A time later than now (the clock was wrong once) must not stop the source until that date (R6, 2026-12-25).
+	if !Due(bleeping, Health{LastAttempt: t0.Add(30 * 24 * time.Hour)}, t0) || !Due(bleeping, Health{LastAttempt: t0.Add(time.Second)}, t0) {
+		t.Fatal("a source last tried in the future is due")
+	}
+}
+
+func TestDueAtTheSameSecond(t *testing.T) {
+	if Due(bleeping, Health{LastAttempt: t0}, t0) {
+		t.Fatal("a source tried just now is not due")
+	}
 }
 
 func TestStaleLastModifiedIsNeverSent(t *testing.T) {

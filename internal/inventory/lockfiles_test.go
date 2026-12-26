@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func lock(t *testing.T, name string) []byte { return fixture(t, filepath.Join("locks", name)) }
@@ -109,8 +110,8 @@ func TestLockfileWalkSkipsLinksSkipFoldersAndDepth(t *testing.T) {
 	}
 	write(lock(t, "package-lock.json"), "proj", "package-lock.json")
 	write(lock(t, "package-lock.json"), "proj", "node_modules", "x", "package-lock.json") // skip folder
-	write(lock(t, "uv.lock"), "a", "b", "c", "d", "e", "f", "g", "h", "uv.lock")         // deeper than 6
-	write([]byte("{not json"), "bad", "package-lock.json")                               // found, not parsed: not a unit
+	write(lock(t, "uv.lock"), "a", "b", "c", "d", "e", "f", "g", "h", "uv.lock")          // deeper than 6
+	write([]byte("{not json"), "bad", "package-lock.json")                                // found, not parsed: not a unit
 	// A junction loop back to the root (mklink /J needs no admin rights).
 	loop := filepath.Join(root, "proj", "loop")
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", loop, root).CombinedOutput(); err != nil {
@@ -268,4 +269,137 @@ func TestLockfilesKeepEveryCopy(t *testing.T) {
 	if got := (Item{Source: "x"}).Copies(); !slices.Equal(got, []string{"x"}) {
 		t.Errorf("an item with one copy: %q", got)
 	}
+}
+
+// putAll writes files (relative path to text) under a new folder and returns it.
+func putAll(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, text := range files {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func readLocks(root string) Result {
+	return Lockfiles{Roots: []string{root}}.Read(context.Background())
+}
+
+// R11 (2026-12-25): GitHub Desktop makes a folder named GitHub, and a beginner's code folder has no
+// lockfile. Neither is a reader that broke, and every scan failed on them.
+func TestCodeFolderWithoutLockfile(t *testing.T) {
+	for name, files := range map[string]map[string]string{"empty": {}, "scripts": {"hello/hello.py": "print(1)", "readme.md": "x"}} {
+		if r := readLocks(putAll(t, files)); r.Present || r.Err != "" || r.Unread != 0 {
+			t.Errorf("%s: %+v", name, r)
+		} else if v, _ := Evaluate(r, Floors{}, nil, now); v.Status != "not_present" {
+			t.Errorf("%s: %+v", name, v)
+		}
+	}
+}
+
+func TestLastProjectDeleted(t *testing.T) {
+	fl := Floors{"lockfiles": {Min: 207, SetFrom: 414, SetAt: "2026-10-15T07:00:00Z", Units: 9}}
+	if v, _ := Evaluate(readLocks(putAll(t, map[string]string{"notes.txt": "x"})), fl, map[string]int{"lockfiles": 414}, now); v.Status != "not_present" {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// The one lockfile there is cannot be read: that is not "no lockfile".
+func TestUnreadableFolderStillFails(t *testing.T) {
+	r := readLocks(putAll(t, map[string]string{"app/package-lock.json": "{not json"}))
+	if !r.Present || r.Empty || r.Unread != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if v, _ := Evaluate(r, Floors{}, nil, now); v.Status != "below_floor" {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestLockfileThatListsNothing(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"only unpinned lines": {"a/requirements.txt": "requests\nflask>=2\n"}, "a blank requirements file": {"a/requirements.txt": "# nothing yet\n"},
+		"an empty go.sum": {"a/go.sum": ""}, "a go.sum of go.mod lines": {"a/go.sum": "golang.org/x/sys v0.1.0/go.mod h1:x=\n"},
+		"npm with no packages": {"a/package-lock.json": `{"lockfileVersion": 3, "packages": {}}`},
+	} {
+		r := readLocks(putAll(t, files))
+		if v, _ := Evaluate(r, Floors{}, nil, now); v.Status != "empty" || r.Unread != 0 {
+			t.Errorf("%s: %+v (unread %d)", name, v, r.Unread)
+		}
+	}
+	// A file that says something PatchSeer does not understand lists nothing it can vouch for.
+	for name, files := range map[string]map[string]string{
+		"npm without its list": {"a/package-lock.json": `{"lockfileVersion": 3}`}, "a go.sum in another form": {"a/go.sum": "golang.org/x/sys=v0.1.0\n"},
+		"one empty, one unread": {"a/requirements.txt": "requests\n", "b/package-lock.json": "{"},
+	} {
+		r := readLocks(putAll(t, files))
+		if v, _ := Evaluate(r, Floors{}, nil, now); v.Status != "below_floor" || r.Unread != 1 {
+			t.Errorf("%s: %+v (unread %d)", name, v, r.Unread)
+		}
+	}
+}
+
+// npm 6 and older wrote lockfileVersion 1: a tree of dependencies instead of a list (final review, 2026-12-25).
+func TestNpmLockVersionOne(t *testing.T) {
+	items, n, err := parseNpmLock([]byte(`{"name": "my-app", "version": "1.0.0", "lockfileVersion": 1, "requires": true, "dependencies": {
+		"lodash": {"version": "4.17.20", "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.20.tgz", "integrity": "x"},
+		"a": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz", "requires": {"lodash": "^3.0.0"},
+			"dependencies": {"lodash": {"version": "3.0.0", "resolved": "https://registry.npmjs.org/lodash/-/lodash-3.0.0.tgz"}}},
+		"other-name": {"version": "npm:real@2.0.0", "resolved": "https://registry.npmjs.org/real/-/real-2.0.0.tgz"},
+		"scoped-name": {"version": "npm:@s/real@2.1.0", "resolved": "https://registry.npmjs.org/@s/real/-/real-2.1.0.tgz"},
+		"corp": {"version": "1.0.0", "resolved": "https://npm.corp.example/corp.tgz"},
+		"inside": {"version": "1.0.0", "bundled": true},
+		"mine": {"version": "file:../mine"}, "git": {"version": "git+ssh://git@github.com/x/y.git#abc", "from": "x/y"}}}`))
+	if err != nil || n != 10 {
+		t.Fatalf("%d, %v", n, err)
+	}
+	var got []string
+	for _, it := range items {
+		if it.Public {
+			got = append(got, it.Name+"@"+it.Version)
+		}
+	}
+	slices.Sort(got)
+	if want := []string{"@s/real@2.1.0", "a@1.0.0", "lodash@3.0.0", "lodash@4.17.20", "real@2.0.0"}; !slices.Equal(got, want) {
+		t.Errorf("public %v, want %v", got, want)
+	}
+	// A project without a name or a dependency yet: a lockfile that lists nothing.
+	r := readLocks(putAll(t, map[string]string{"a/package-lock.json": `{"lockfileVersion": 1}`}))
+	if v, _ := Evaluate(r, Floors{}, nil, now); v.Status != "empty" || r.Unread != 0 {
+		t.Errorf("%+v", v)
+	}
+	if _, _, err := parseNpmLock([]byte(`{"name": "x", "packages": {}}`)); err == nil {
+		t.Error("no version at all: read")
+	}
+}
+
+// One file that stays unreadable (a merge left its marks in it) does not fail every scan for good: after
+// a day the rest is accepted, and the file still counts as unread.
+func TestFileThatStaysUnreadable(t *testing.T) {
+	r := readLocks(putAll(t, map[string]string{"app/package-lock.json": "<<<<<<< HEAD"}))
+	fl := Floors{}
+	var v Verdict
+	for _, c := range []struct {
+		hours int
+		want  string
+	}{{0, "below_floor"}, {23, "below_floor"}, {24, "ok"}, {30, "ok"}, {500, "ok"}} {
+		if v, fl = Evaluate(r, fl, nil, now.Add(time.Duration(c.hours)*time.Hour)); v.Status != c.want || v.Unread != 1 {
+			t.Fatalf("after %d hours: %+v", c.hours, v)
+		}
+	}
+	if _, fl = Evaluate(shrunkLocks(3, 0), fl, nil, now.Add(501*time.Hour)); fl["lockfiles"].BelowSince != "" {
+		t.Fatalf("mended: %+v", fl)
+	}
+	if v, _ = Evaluate(shrunkLocks(0, 0), fl, nil, now.Add(900*time.Hour)); v.Status != "below_floor" {
+		t.Fatalf("nothing found and nothing unread stays a failure: %+v", v)
+	}
+}
+
+func shrunkLocks(count, unread int) Result {
+	return Result{Reader: "lockfiles", Present: true, Count: count, Unread: unread}
 }

@@ -14,9 +14,11 @@ import (
 	"github.com/patchseer/patchseer/internal/inventory"
 	"github.com/patchseer/patchseer/internal/paths"
 	"github.com/patchseer/patchseer/internal/state"
+	"github.com/patchseer/patchseer/internal/translate"
 )
 
-const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">`
+// csp is the policy as the page has it; TestOnlyTheOneScript checks what it says.
+var csp = `<meta http-equiv="Content-Security-Policy" content="` + pagePolicy + `">`
 
 // eventAttr is any on...= attribute inside a tag.
 var eventAttr = regexp.MustCompile(`(?i)<[^>]*\son[a-z]+\s*=`)
@@ -116,10 +118,11 @@ func TestWingetIDsFromTheUsersConfig(t *testing.T) {
 {"key":"acme desktop|acme, inc.","status":"watched","keywords":["acme"],"confirmed":"x","winget_id":"Acme.AcmeDesktop"},
 {"key":"other|o","status":"watched","keywords":["o"],"confirmed":"x"}]`), 0o600)
 	got := WingetIDs(dir)
-	if len(got) != 1 || got["program:acme desktop|acme, inc."] != "Acme.AcmeDesktop" {
+	shared, _ := translate.Shared()
+	if len(got) > len(shared)+1 || got["program:other|o"] != "" || got["program:acme desktop|acme, inc."] != "Acme.AcmeDesktop" {
 		t.Errorf("got %v", got)
 	}
-	if got := WingetIDs(t.TempDir()); len(got) != 0 {
+	if got := WingetIDs(t.TempDir()); len(got) == 0 || len(got) > len(shared) { // the shared list alone
 		t.Errorf("no config: got %v", got)
 	}
 }
@@ -349,7 +352,7 @@ func TestCommandNoteShowsOncePerGroup(t *testing.T) {
 }
 
 const (
-	nextScanLong  = "Updated something? It comes off the lists below after the next scan, at 01:00 (or when this computer wakes, if it was asleep then). To check now, paste this into PowerShell, wait for its window to close, then refresh this page:"
+	nextScanLong  = "Updated something? It comes off the lists below after the next scan, at 01:00 (or when this computer wakes, if it was asleep then). To check now, paste this into PowerShell, wait a few minutes (a scan may show no window), then refresh this page:"
 	nextScanShort = "Updated something? It comes off the lists below after the next scan."
 	runNowBox     = `<code class="cmd">Start-ScheduledTask -TaskName PatchSeer</code>`
 )
@@ -362,14 +365,14 @@ func withNextScan() Input {
 }
 
 func TestNextScanNote(t *testing.T) {
-	page := render(t, withNextScan())
+	page := today(t, render(t, withNextScan()))
 	mustContain(t, page, nextScanLong, csp)
 	if n := strings.Count(page, runNowBox); n != 1 {
 		t.Errorf("the run-now box appears %d times, want 1", n)
 	}
 	in := withNextScan()
 	in.Loc = time.FixedZone("x", 3600)
-	mustContain(t, render(t, in), "at 02:00 (or when") // the page's own local time
+	mustContain(t, today(t, render(t, in)), "at 02:00 (or when") // the page's own local time
 }
 
 // A PC with no scheduled task has nothing for Start-ScheduledTask to start.
@@ -377,16 +380,16 @@ func TestNextScanWithoutASchedule(t *testing.T) {
 	in := withNextScan()
 	in.Scan.LaunchedBy = "hand"
 	in.Runs = []Run{{LaunchedBy: "hand"}}
-	page := render(t, in)
+	page := today(t, render(t, in))
 	mustContain(t, page, nextScanShort)
 	mustNot(t, page, "Start-ScheduledTask")
 
 	in.Runs = append(in.Runs, Run{LaunchedBy: "schedule"}) // a hand run on a PC that also has the task
-	mustContain(t, render(t, in), nextScanLong, runNowBox)
+	mustContain(t, today(t, render(t, in)), nextScanLong, runNowBox)
 
 	in = withNextScan()
 	in.NextScan = time.Time{}
-	page = render(t, in)
+	page = today(t, render(t, in))
 	mustContain(t, page, nextScanShort)
 	mustNot(t, page, "Start-ScheduledTask")
 }
@@ -399,7 +402,7 @@ func TestNextScanOnlyWhenSomethingNeedsFixing(t *testing.T) {
 	watch := withNextScan()
 	watch.Store["CVE-9|acme"].Tier = findings.Possibly
 	for name, in := range map[string]Input{"all clear": clear, "findings unreadable": unread, "only watching": watch} {
-		if page := render(t, in); strings.Contains(page, "Updated something?") || strings.Contains(page, "Start-ScheduledTask") {
+		if page := today(t, render(t, in)); strings.Contains(page, "Updated something?") || strings.Contains(page, "Start-ScheduledTask") {
 			t.Errorf("%s: the page offers a next scan", name)
 		}
 	}
@@ -407,7 +410,7 @@ func TestNextScanOnlyWhenSomethingNeedsFixing(t *testing.T) {
 	urgent.Store = findings.Store{"CVE-8|u": {Finding: findings.Finding{Advisory: "CVE-8", Item: "u", Tier: findings.Urgent,
 		Reason: findings.ReasonExploitedAffected, Product: "Urgent One", Installed: "1", What: "Bad", Fixed: "2"},
 		FirstSeen: at, LastSeen: at, Urgent: &findings.UrgentItem{ID: "cccc3333", OpenedAt: at}}}
-	mustContain(t, render(t, urgent), nextScanLong)
+	mustContain(t, today(t, render(t, urgent)), nextScanLong)
 }
 
 // A fix-soon finding that is gone is never listed as resolved (only an urgent item is), so the

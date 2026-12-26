@@ -149,9 +149,9 @@ func TestMSRCQueueReparsesPartlyReadDocumentsOnce(t *testing.T) {
 	}
 	// The 4-failure cap holds for a re-read too (review of 7c2cd10, I1): a withdrawn or unparseable
 	// document must not fail every run and keep msrc-docs unavailable for good.
-	partly.Parser, partly.Failures = 0, msrcMaxFailures
+	partly.Parser, partly.Failures = 0, MSRCMaxFailures
 	if q, _ := MSRCQueue([]feeds.Item{old}, map[string]MSRCEntry{old.ID: partly}, now, nil); len(q) != 0 {
-		t.Fatalf("a re-read that failed %d times at this change: queue %v", msrcMaxFailures, q)
+		t.Fatalf("a re-read that failed %d times at this change: queue %v", MSRCMaxFailures, q)
 	}
 	doc := `{"document":{"tracking":{"version":"1"}},"product_tree":{},"vulnerabilities":[{"cve":"CVE-2025-11111","product_status":{"known_affected":[]}}]}`
 	get := func(context.Context, fetch.Request) (*fetch.Response, error) { return &fetch.Response{Status: 200, Body: []byte(doc)}, nil }
@@ -172,5 +172,21 @@ func TestPruneKeepsADocumentAnOpenItemCameFrom(t *testing.T) { // 3b second revi
 	PruneMSRC(have, now, nil)
 	if _, ok := have[path]; ok {
 		t.Fatal("a year-old document no open item needs was kept")
+	}
+}
+
+// Three server errors in a row end the step: an outage must not use up every document's four tries.
+// A missing document (404) is that document's own failure, and the others are still asked for.
+func TestFetchMSRCStopsAtAnOutage(t *testing.T) {
+	queue, changed := []string{}, map[string]time.Time{}
+	for _, n := range []string{"1", "2", "3", "4", "5", "6"} {
+		p := "2026/msrc_cve-2026-000" + n + ".json"
+		queue, changed[p] = append(queue, p), now
+	}
+	for status, want := range map[int]MSRCStat{500: {Queued: 6, Failed: 3, Pending: 3}, 404: {Queued: 6, Failed: 6}} {
+		get := func(context.Context, fetch.Request) (*fetch.Response, error) { return &fetch.Response{Status: status}, nil }
+		if _, st := FetchMSRC(context.Background(), queue, changed, nil, get, now, 10, noPace); st != want {
+			t.Errorf("HTTP %d: %+v, want %+v", status, st, want)
+		}
 	}
 }

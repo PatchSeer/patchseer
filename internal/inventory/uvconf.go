@@ -133,8 +133,8 @@ func tomlKey(k string) string {
 
 // ProjectIndexPrivate reads a project's own index configuration, from dir up to and including
 // root (or the volume root, whichever comes first): uv.toml and pyproject.toml in every folder
-// (uvConfigPrivate), and .venv\pip.ini and venv\pip.ini in dir itself (pip in that environment
-// reads them). A file that exists but cannot be read counts as private.
+// (uvConfigPrivate), and .venv\pip.ini and venv\pip.ini beside them (pip in that environment
+// reads them, whichever folder below it is run in). A file that exists but cannot be read counts as private.
 func ProjectIndexPrivate(dir, root string, readFile func(string) ([]byte, error)) bool {
 	check := func(p string, private func([]byte) bool) bool {
 		b, err := readFile(p)
@@ -144,17 +144,13 @@ func ProjectIndexPrivate(dir, root string, readFile func(string) ([]byte, error)
 		return err != nil || private(b)
 	}
 	dir = filepath.Clean(dir)
-	for _, venv := range []string{".venv", "venv"} {
-		if check(filepath.Join(dir, venv, "pip.ini"), pipConfigPrivate) {
-			return true
-		}
-	}
 	stop := ""
 	if root != "" {
 		stop = fileKey(root)
 	}
 	for d := dir; ; {
-		if check(filepath.Join(d, "uv.toml"), func(b []byte) bool { return uvConfigPrivate(b, false) }) ||
+		if check(filepath.Join(d, ".venv", "pip.ini"), pipConfigPrivate) || check(filepath.Join(d, "venv", "pip.ini"), pipConfigPrivate) ||
+			check(filepath.Join(d, "uv.toml"), func(b []byte) bool { return uvConfigPrivate(b, false) }) ||
 			check(filepath.Join(d, "pyproject.toml"), func(b []byte) bool { return uvConfigPrivate(b, true) }) {
 			return true
 		}

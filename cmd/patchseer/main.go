@@ -284,6 +284,7 @@ func cmdRun(practice, scheduled bool, attempt int, stdout, stderr io.Writer) int
 	set, err := loadSettings(p)
 	if err != nil {
 		fmt.Fprintln(stderr, "settings.json invalid:", err)
+		writeSettingsMistake(p, err, stderr)
 		return 3
 	}
 	p = p.WithDigest(set.DigestFolder)
@@ -292,6 +293,7 @@ func cmdRun(practice, scheduled bool, attempt int, stdout, stderr io.Writer) int
 	env, err := runner.DefaultEnv(p, set)
 	if errors.Is(err, runner.ErrSettings) {
 		fmt.Fprintln(stderr, err)
+		writeSettingsMistake(p, err, stderr)
 		return 3
 	}
 	if err != nil {
@@ -367,8 +369,8 @@ func cmdRun(practice, scheduled bool, attempt int, stdout, stderr io.Writer) int
 // printOutcome is what a run prints once it has written its status: the outcome, the readers, the
 // sources, the findings and the digest line.
 func printOutcome(stdout io.Writer, st runner.Status) {
-	fmt.Fprintf(stdout, "outcome: %s; %d items from %d readers; translations: %d watched, %d ignored, %d auto-ignored, %d need mapping; peak memory %.0f MB\n",
-		st.Outcome, st.InventoryItems, len(st.Readers), st.Translations.Watched, st.Translations.Ignored,
+	fmt.Fprintf(stdout, "outcome: %s; %d items from %d readers; translations: %d watched, %d in the news only, %d ignored, %d auto-ignored, %d need mapping; peak memory %.0f MB\n",
+		st.Outcome, st.InventoryItems, len(st.Readers), st.Translations.Watched, st.Translations.NewsOnly, st.Translations.Ignored,
 		st.Translations.AutoIgnored, st.Translations.NeedsMapping, st.PeakMemoryMB)
 	for _, v := range st.Readers {
 		d, _ := textsafe.Clean(v.Detail)
@@ -477,7 +479,7 @@ func cmdDraft(stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "no inventory yet: run `patchseer run` first", err)
 		return 3
 	}
-	entries, err := translate.Load(filepath.Join(p.Config, "translations.json"))
+	entries, err := translate.LoadMerged(filepath.Join(p.Config, "translations.json"))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 3

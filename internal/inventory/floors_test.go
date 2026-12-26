@@ -150,3 +150,93 @@ func TestDropByMoreThanHalfWarns(t *testing.T) {
 		t.Fatalf("exactly half is not 'more than half': got %+v", v)
 	}
 }
+
+// shrunk is one run of a list whose floor was set from 6.
+func shrunk(count, unread int) Result {
+	return Result{Reader: "vscode", Present: true, Count: count, Units: 1, Unread: unread}
+}
+
+var sixExtensions = Floors{"vscode": {Min: 3, SetFrom: 6, SetAt: "2026-10-15T07:00:00Z", Units: 1}}
+
+// R12, 2026-12-25: four of six extensions uninstalled failed every scan for good. The scan
+// fails for a day, which is long enough to see a reader that broke, and then takes the new number.
+func TestShrunkListRecoversAfterADay(t *testing.T) {
+	fl := sixExtensions
+	for _, h := range []int{0, 6, 12, 18, 23} {
+		var v Verdict
+		if v, fl = Evaluate(shrunk(2, 0), fl, nil, now.Add(time.Duration(h)*time.Hour)); v.Status != "below_floor" || v.Floor != 3 {
+			t.Fatalf("at %d hours: %+v", h, v)
+		}
+	}
+	v, fl := Evaluate(shrunk(2, 0), fl, map[string]int{"vscode": 6}, now.Add(24*time.Hour))
+	if v.Status != "ok" || v.Detail != "floor re-set: 2 found for a day, 6 before" || v.Floor != 1 {
+		t.Fatalf("after a day: %+v", v)
+	}
+	if f := fl["vscode"]; f.Min != 1 || f.SetFrom != 2 || f.Units != 1 || f.BelowCount != 0 || f.BelowSince != "" {
+		t.Fatalf("the new floor: %+v", f)
+	}
+	if sixExtensions["vscode"].BelowSince != "" {
+		t.Fatal("the caller's floors were changed in place")
+	}
+}
+
+func TestShrunkListThatKeepsMoving(t *testing.T) {
+	fl := sixExtensions
+	var v Verdict
+	for i, n := range []int{2, 2, 1, 2, 2, 2, 2} { // the day starts again at 12 and at 18 hours
+		if v, fl = Evaluate(shrunk(n, 0), fl, nil, now.Add(time.Duration(i*6)*time.Hour)); v.Status != "below_floor" {
+			t.Fatalf("run %d: %+v", i, v)
+		}
+	}
+	if v, _ = Evaluate(shrunk(2, 0), fl, nil, now.Add(42*time.Hour)); v.Status != "ok" {
+		t.Fatalf("a day after the last change: %+v", v)
+	}
+	// Back to its old number in between: that day is over too.
+	fl = sixExtensions
+	_, fl = Evaluate(shrunk(2, 0), fl, nil, now)
+	_, fl = Evaluate(shrunk(6, 0), fl, nil, now.Add(6*time.Hour))
+	if v, _ = Evaluate(shrunk(2, 0), fl, nil, now.Add(30*time.Hour)); v.Status != "below_floor" {
+		t.Fatalf("whole in between: %+v", v)
+	}
+	// A day that began in the future (a wrong clock) begins again now.
+	fl = Floors{"vscode": {Min: 3, SetFrom: 6, Units: 1, BelowCount: 2, BelowSince: now.Add(30 * 24 * time.Hour).Format(time.RFC3339)}}
+	_, fl = Evaluate(shrunk(2, 0), fl, nil, now)
+	if v, _ = Evaluate(shrunk(2, 0), fl, nil, now.Add(24*time.Hour)); v.Status != "ok" {
+		t.Fatalf("a day that began in the future: %+v", v)
+	}
+}
+
+func TestZeroNeverBecomesTheFloor(t *testing.T) {
+	fl := sixExtensions
+	var v Verdict
+	for d := 0; d < 10; d++ {
+		if v, fl = Evaluate(shrunk(0, 0), fl, nil, now.Add(time.Duration(d)*24*time.Hour)); v.Status != "below_floor" || fl["vscode"].Min != 3 {
+			t.Fatalf("day %d: %+v %+v", d, v, fl["vscode"])
+		}
+	}
+	// Nothing found for a while is not part of a day with 2.
+	_, fl = Evaluate(shrunk(2, 0), sixExtensions, nil, now)
+	_, fl = Evaluate(shrunk(0, 0), fl, nil, now.Add(12*time.Hour))
+	if v, _ = Evaluate(shrunk(2, 0), fl, nil, now.Add(24*time.Hour)); v.Status != "below_floor" {
+		t.Fatalf("zero in between: %+v", v)
+	}
+}
+
+// With something unread the day counts only while the same number stays unread, and the verdict keeps
+// saying how many: a container that cannot be read now and then is not a shorter list.
+func TestUnreadThatChangesStopsTheRecovery(t *testing.T) {
+	fl := sixExtensions
+	var v Verdict
+	for d := 0; d < 5; d++ {
+		if v, fl = Evaluate(shrunk(2, 1+d%2), fl, nil, now.Add(time.Duration(d)*24*time.Hour)); v.Status != "below_floor" {
+			t.Fatalf("day %d: %+v", d, v)
+		}
+	}
+	if v, fl = Evaluate(shrunk(2, 0), fl, nil, now.Add(5*24*time.Hour)); v.Status != "below_floor" {
+		t.Fatalf("the day begins with the first run that read everything: %+v", v)
+	}
+	_, fl = Evaluate(shrunk(2, 1), sixExtensions, nil, now)
+	if v, fl = Evaluate(shrunk(2, 1), fl, nil, now.Add(24*time.Hour)); v.Status != "ok" || v.Unread != 1 || fl["vscode"].Min != 1 {
+		t.Fatalf("the same for a day: %+v %+v", v, fl["vscode"])
+	}
+}

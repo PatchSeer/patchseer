@@ -1,4 +1,4 @@
-{{define "steps"}}{{with .Lead}}<p class="before"><strong>{{.Bold}}</strong> {{.Text}}{{with .Link}}<a href="{{.Href}}" rel="noopener noreferrer" referrerpolicy="no-referrer">{{.Text}}</a>{{end}}{{.After}}</p>{{end}}{{if .Steps}}{{$noFix := and .NoFix (not .HasCommand)}}<div class="steps">{{if $noFix}}<p class="note">It is in {{if gt (len .Steps) 1}}these folders{{else}}this folder{{end}}, for reference:</p>{{end}}{{range .Steps}}<p class="step">{{if .Where}}<span class="where">{{.Where}}</span>{{end}}{{if .Command}}<code class="cmd">{{.Command}}</code>{{else if not $noFix}}<span class="nocmd">No safe command for this folder. Update it there by hand.</span>{{end}}</p>{{end}}{{if .StepsMore}}<p class="note">And {{.StepsMore}} more {{if eq .StepsMore 1}}copy{{else}}copies{{end}}.</p>{{end}}{{if .HasCommand}}<p class="hint">Click a command once to select all of it, press Ctrl+C, then paste it into PowerShell. PatchSeer never runs it.</p>{{end}}{{range .CmdNotes}}<p class="note">{{.}}</p>{{end}}</div>{{end}}
+{{define "steps"}}{{with .ProjectCode}}<p class="before"><strong>Only for a project you trust.</strong> {{.}}</p>{{end}}{{with .Lead}}<p class="before"><strong>{{.Bold}}</strong> {{.Text}}{{with .Link}}<a href="{{.Href}}" rel="noopener noreferrer" referrerpolicy="no-referrer">{{.Text}}</a>{{end}}{{.After}}</p>{{end}}{{if .Steps}}{{$noFix := and .NoFix (not .HasCommand)}}<div class="steps">{{if $noFix}}<p class="note">It is in {{if gt (len .Steps) 1}}these folders{{else}}this folder{{end}}, for reference:</p>{{end}}{{range .Steps}}<p class="step">{{if .Where}}<span class="where">{{.Where}}</span>{{end}}{{if .Command}}<code class="cmd">{{.Command}}</code>{{else if not $noFix}}<span class="nocmd">No safe command for this folder. Update it there by hand.</span>{{end}}</p>{{end}}{{if .StepsMore}}<p class="note">And {{.StepsMore}} more {{if eq .StepsMore 1}}copy{{else}}copies{{end}}.</p>{{end}}{{if .HasCommand}}<p class="hint">Click a command once to select all of it, press Ctrl+C, then paste it into PowerShell. PatchSeer never runs it.</p>{{end}}{{range .CmdNotes}}<p class="note">{{.}}</p>{{end}}</div>{{end}}
   {{if .StepsNote}}<p class="note">{{.StepsNote}}</p>{{end}}{{end}}
 {{define "aside"}}{{if .Returned}}<p class="note returned">{{.Returned}}</p>{{end}}
   {{if .AsideNote}}<p class="note">{{.AsideNote}}</p>{{end}}
@@ -45,7 +45,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" {{.Policy}}>
 <title>{{.Title}} — PatchSeer</title>
 <style>
 :root {
@@ -206,17 +206,28 @@ h3.subhead { font-size: 1.05rem; margin: 1rem 0 0.35rem; }
 <body>
 <a class="skip" href="#content">Skip to the report</a>
 <main id="content">
-<header class="banner banner-{{.Level}}" role="status">
+<header class="banner banner-{{.Level}}" role="status" id="scan">
   <p class="kicker">PatchSeer</p>
   <h1>{{.Title}}</h1>
   {{if .Sub}}<p class="sub">{{.Sub}}</p>{{end}}
   <p class="when">{{.When}}</p>
   <p class="scanhealth">{{.Health}}</p>
 </header>
-{{with .Release}}{{if .Latest}}<p class="callout"><strong>PatchSeer {{.Latest}} is out.</strong> You have {{.Have}}. Download <code>patchseer.exe</code> from <a href="{{.Link}}" rel="noopener noreferrer" referrerpolicy="no-referrer">its release page</a>, then double-click it.</p>{{end}}{{if .FailingSince}}<p class="callout">PatchSeer has not been able to check for a newer version of itself since {{.FailingSince}}. You can look for yourself on <a href="{{.All}}" rel="noopener noreferrer" referrerpolicy="no-referrer">its releases page</a>.</p>{{end}}{{end}}
+{{with .Old}}<header id="old" class="banner banner-attention" role="alert" data-finished="{{.Finished}}" hidden>
+  <p class="kicker">PatchSeer</p>
+  <h1>This page is out of date</h1>
+  <p class="sub">No scan has finished since {{.Since}}. Do not read what is below as today's result.</p>
+  {{if .Command}}<p class="when">To scan now, paste this into PowerShell:</p>
+  <code class="cmd">{{.Command}}</code>
+  <p class="when">When the scan has finished (a few minutes), reload this page (F5).</p>{{end}}
+  {{if .Again}}<p class="when">{{.Again}}</p>{{end}}
+</header>
+<script>{{.Script}}</script>
+{{end}}{{with .Release}}{{if .Latest}}<p class="callout"><strong>PatchSeer {{.Latest}} is out.</strong> You have {{.Have}}. Download <code>patchseer.exe</code> from <a href="{{.Link}}" rel="noopener noreferrer" referrerpolicy="no-referrer">its release page</a>, then double-click it.</p>{{end}}{{if .FailingSince}}<p class="callout">PatchSeer has not been able to check for a newer version of itself since {{.FailingSince}}. You can look for yourself on <a href="{{.All}}" rel="noopener noreferrer" referrerpolicy="no-referrer">its releases page</a>.</p>{{end}}{{end}}
 {{if .WindowNote}}<p class="callout">{{.WindowNote}}</p>{{end}}
 {{if .PopupNote}}<p class="callout">{{.PopupNote}}</p>{{end}}
 {{if .StoreNote}}<p class="callout">{{.StoreNote}}</p>{{end}}
+{{if .UrgentNote}}<p class="callout">{{.UrgentNote}}</p>{{end}}
 {{if .CommandsNote}}<p class="callout">{{.CommandsNote}}</p>{{end}}
 {{if .NextScanNote}}<div class="callout"><p>{{.NextScanNote}}</p>{{if .NextScanCommand}}<code class="cmd">{{.NextScanCommand}}</code>{{end}}</div>{{end}}
 
@@ -325,6 +336,15 @@ h3.subhead { font-size: 1.05rem; margin: 1rem 0 0.35rem; }
   </details>
 </section>
 
+{{if .NotChecked}}
+<section id="not-checked">
+  <details>
+    <summary><h2>{{.NotCheckedLabel}}</h2></summary>
+    <p class="lead">PatchSeer does not know these programs yet, so nothing here says that they are safe or unsafe. Send these to whoever gave you PatchSeer, or request them on GitHub (requests there are public). PatchSeer never sends them itself. One click selects them all.</p>
+    <code class="cmd">{{.NotChecked}}</code>
+  </details>
+</section>
+{{end}}
 <footer>
   <p>This page is stored on this computer. Opening it does not contact the network. An advisory link loads only if you choose it.</p>
   <p>Generated {{.Generated}}.</p>

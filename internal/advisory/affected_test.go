@@ -253,3 +253,122 @@ func TestEvaluateSeveralTracksFromAnOpenStart(t *testing.T) { // Review Focus 3;
 		t.Errorf("minor tracks (unchanged from today): %s %q", v, fixed)
 	}
 }
+
+// Mozilla's records since 2026 list only the fixed versions, up to "*", and no default (shape of
+// CVE-2026-147141, read 2026-12-25). Up to then such a limit "could not be compared"; read as an
+// ordinary range with an absent default, it would call every unfixed Firefox "not affected".
+func TestEvaluateOnlyFixedVersions(t *testing.T) {
+	fx := Product{Container: "cna", Vendor: "Mozilla", Name: "Firefox", Versions: []Range{
+		{Version: "153.9", LessThanOrEqual: "153.*", VersionType: "rpm", Status: "unaffected"},
+		{Version: "161.0.1", LessThanOrEqual: "*", VersionType: "rpm", Status: "unaffected"}}}
+	for _, c := range []struct {
+		name, installed string
+		v               Verdict
+		fixed           string
+	}{
+		{"the fixed version", "161.0.1", NotAffected, ""},
+		{"a later version", "162.0.2", NotAffected, ""},
+		{"the long-term line, fixed", "153.9.0", NotAffected, ""},
+		{"the long-term line, later", "153.12", NotAffected, ""},
+		{"the long-term line, before its fix", "153.8", Affected, "153.9"},
+		{"before the fix", "161.0", Affected, "161.0.1"},
+		{"between the two lines", "154.0", Affected, "161.0.1"},
+		{"much older", "128.3", Affected, "153.9"},
+		{"not a version", "nightly", Unknown, ""},
+	} {
+		if v, fixed := fx.Evaluate(c.installed); v != c.v || fixed != c.fixed {
+			t.Errorf("%s (%s): %s %q, want %s %q", c.name, c.installed, v, fixed, c.v, c.fixed)
+		}
+	}
+	// A stated default is what the record says of every other version; "unaffected" beside nothing but fixes says two things.
+	for def, want := range map[string]Verdict{"affected": Affected, "unaffected": Unknown, "unknown": Unknown} {
+		p := fx
+		p.DefaultStatus = def
+		if v, _ := p.Evaluate("161.0"); v != want {
+			t.Errorf("default %q: %s, want %s", def, v, want)
+		}
+		if v, _ := p.Evaluate("162.0"); v != NotAffected {
+			t.Errorf("default %q, past the fix: %s", def, v)
+		}
+	}
+	// One fixed line without an end to it says nothing about the versions after it.
+	p := Product{Versions: []Range{{Version: "2.1", LessThanOrEqual: "2.*", Status: "unaffected"}}}
+	if v, _ := p.Evaluate("3.0"); v != NotAffected {
+		t.Errorf("no open end: %s, want the old reading", v)
+	}
+	// A product that also lists what is affected says it all itself: a version it leaves out is not affected.
+	p = Product{Versions: []Range{{Version: "3.0", LessThan: "3.2", Status: "affected"}, {Version: "3.2", LessThan: "*", Status: "unaffected"}}}
+	if v, _ := p.Evaluate("2.9"); v != NotAffected {
+		t.Errorf("affected and fixed ranges, before both: %s, want the old reading", v)
+	}
+	// "Affected up to *" was written while there was no fix: it cannot speak for later releases.
+	p = Product{DefaultStatus: "unaffected", Versions: []Range{{Version: "2.99.8", LessThan: "*", Status: "affected"}}}
+	if v, _ := p.Evaluate("3.2.8"); v != Unknown {
+		t.Errorf("affected up to *: %s, want could not tell", v)
+	}
+}
+
+// GitHub's CNA writes a range as text in the version field (Notepad++'s CVE-2025-49144, Git's
+// CVE-2025-48384; read 2026-12-25).
+func TestEvaluateRangesWrittenAsText(t *testing.T) {
+	texts := func(v ...string) Product {
+		p := Product{Container: "cna"}
+		for _, s := range v {
+			p.Versions = append(p.Versions, Range{Version: s, Status: "affected"})
+		}
+		return p
+	}
+	git := texts("< 2.43.7", ">= 2.44.0-rc0, < 2.44.4", ">= 2.45.0-rc0, < 2.45.4")
+	for _, c := range []struct {
+		name      string
+		p         Product
+		installed string
+		v         Verdict
+		fixed     string
+	}{
+		{"below", texts("< 8.9.8"), "8.9.7", Affected, "8.9.8"},
+		{"at the fix", texts("< 8.9.8"), "8.9.8", NotAffected, ""},
+		{"at or below", texts("<= 2.3"), "2.3", Affected, ""},
+		{"past at or below", texts("<= 2.3"), "2.3.1", NotAffected, ""},
+		{"between", texts(">= 2.3.0, < 2.8.0"), "2.7.11", Affected, "2.8.0"},
+		{"before the first", texts(">= 2.3.0, < 2.8.0"), "2.2", NotAffected, ""},
+		{"exactly", texts("= 1.4"), "1.4", Affected, ""},
+		{"not exactly", texts("= 1.4"), "1.5", NotAffected, ""},
+		{"several lines, on a fixed one", git, "2.45.4", NotAffected, ""},
+		{"several lines, past all", git, "2.56.1.2", NotAffected, ""},
+		{"several lines, below the first fix", git, "2.40.1", Affected, "2.43.7"},
+		{"a word", texts("< 8.9.8 and later"), "9.0", Unknown, ""},
+		{"no upper end", texts(">= 2.0"), "3.0", Unknown, ""},
+		{"above, not from", texts("> 2.0, < 3.0"), "2.5", Unknown, ""},
+		{"two lower ends", texts(">= 2.0, >= 2.5"), "2.7", Unknown, ""},
+		{"a commit", Product{Versions: []Range{{Version: "< 2.0", VersionType: "git", Status: "affected"}}}, "1.0", Unknown, ""},
+	} {
+		if v, fixed := c.p.Evaluate(c.installed); v != c.v || fixed != c.fixed {
+			t.Errorf("%s (%s): %s %q, want %s %q", c.name, c.installed, v, fixed, c.v, c.fixed)
+		}
+	}
+}
+
+// Ranges that contradict each other are not read as "not affected" (final review, 2026-12-25).
+func TestContradictingRangesAreNotAnAllClear(t *testing.T) {
+	text := func(s string) Product { return Product{Versions: []Range{{Status: "affected", Version: s}}} }
+	from := func(status, v, limit string) Range { return Range{Status: status, Version: v, LessThan: limit} }
+	for _, c := range []struct {
+		name      string
+		p         Product
+		installed string
+		want      Verdict
+	}{
+		{"an empty range, below it", text("< 1.2.3, >= 2.0.0"), "1.0", Unknown},
+		{"an empty range, above it", text(">= 2.0.0, < 1.2.3"), "2.0.1", Unknown},
+		{"one version", text(">= 2.0.0, <= 2.0.0"), "2.0.0", Affected},
+		{"a later line is affected again", Product{Versions: []Range{from("unaffected", "2.0", "*"), from("affected", "3.0", "3.1")}}, "3.0.5", Affected},
+		{"and past it", Product{Versions: []Range{from("unaffected", "2.0", "*"), from("affected", "3.0", "3.1")}}, "3.2", NotAffected},
+		{"only fixes, but the rest is called unaffected", Product{DefaultStatus: "unaffected", Versions: []Range{from("unaffected", "2.0", "*")}}, "1.0", Unknown},
+		{"and fixed", Product{DefaultStatus: "unaffected", Versions: []Range{from("unaffected", "2.0", "*")}}, "2.1", NotAffected},
+	} {
+		if got, _ := c.p.Evaluate(c.installed); got != c.want {
+			t.Errorf("%s: %s is %s, want %s", c.name, c.installed, got, c.want)
+		}
+	}
+}

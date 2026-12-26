@@ -145,7 +145,7 @@ func saveAside(s findings.Store, p paths.Paths, t time.Time, done string, stdout
 		fmt.Fprintln(stderr, "findings.json could not be written:", err)
 		return 3
 	}
-	if _, _, err := writePage(p, t); err != nil {
+	if _, _, err := writePage(p, t, ""); err != nil {
 		fmt.Fprintln(stdout, done+".")
 		fmt.Fprintln(stderr, "the report page could not be written: the next scan will show it")
 		return 3

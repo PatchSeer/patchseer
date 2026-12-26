@@ -20,6 +20,13 @@ func site(t *testing.T, dir string) string {
 	return s
 }
 
+// receipts writes what uv and pipx keep about a tool each installed, with no option that names an index.
+func receipts(t *testing.T, uvTool, pipxVenv string) {
+	t.Helper()
+	os.WriteFile(filepath.Join(venvDir(t, uvTool), "uv-receipt.toml"), []byte("[tool]\nentrypoints = []\n"), 0o600)
+	os.WriteFile(filepath.Join(venvDir(t, pipxVenv), "pipx_metadata.json"), []byte(`{"main_package": {"pip_args": []}}`), 0o600)
+}
+
 // venvDir makes dir and returns it.
 func venvDir(t *testing.T, dir string) string {
 	t.Helper()
@@ -38,6 +45,7 @@ func TestPythonEnvsReadsEveryKindOfEnvironment(t *testing.T) { // probe finding 
 	uvPy := filepath.Join(appData, "uv", "python", "cpython-3.12-windows-x86_64-none")
 	distInfo(t, site(t, uvPy), "setuptools-84.2.0.dist-info", "pip", false)
 	distInfo(t, site(t, filepath.Join(appData, "uv", "tools", "ruff")), "ruff-0.9.0.dist-info", "uv", false)
+	receipts(t, filepath.Join(appData, "uv", "tools", "ruff"), filepath.Join(home, "pipx", "venvs", "black"))
 	distInfo(t, site(t, filepath.Join(home, "pipx", "venvs", "black")), "black-25.1.0.dist-info", "pip", false)
 	userSite := filepath.Join(appData, "Python", "Python314", "site-packages")
 	distInfo(t, userSite, "arrow-1.4.0.dist-info", "pip", false)
@@ -83,6 +91,7 @@ func TestPythonEnvsPrivacyFollowsTheIndexRules(t *testing.T) { // Review Focus 3
 	distInfo(t, site(t, global), "a-1.0.dist-info", "pip", false)
 	distInfo(t, site(t, filepath.Join(appData, "uv", "tools", "t")), "b-1.0.dist-info", "uv", false)
 	distInfo(t, site(t, filepath.Join(home, "pipx", "venvs", "p")), "c-1.0.dist-info", "pip", false)
+	receipts(t, filepath.Join(appData, "uv", "tools", "t"), filepath.Join(home, "pipx", "venvs", "p"))
 	venv := filepath.Join(root, "proj", ".venv")
 	os.WriteFile(filepath.Join(venvDir(t, venv), "pyvenv.cfg"), []byte("home = x\n"), 0o600)
 	distInfo(t, site(t, venv), "d-1.0.dist-info", "uv", false)

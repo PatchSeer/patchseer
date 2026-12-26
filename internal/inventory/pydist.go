@@ -14,9 +14,8 @@ var distInfoName = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._]*)-([0-9][A-Za-
 
 var pypiSeparators = regexp.MustCompile(`[-_.]+`)
 
-// pypiName is PEP 503's normalised name: lower case, every run of "-", "_" or "." one "-". It is
-// the PyPI name on every one of the 274 folders the probe compared with METADATA, which is
-// therefore never read.
+// pypiName is PEP 503's normalised name: lower case, every run of "-", "_" or "." one "-". It was
+// the PyPI name in every folder compared with its METADATA (2026-10-23), which is therefore never read.
 func pypiName(s string) string {
 	return pypiSeparators.ReplaceAllString(strings.ToLower(s), "-")
 }

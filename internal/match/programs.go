@@ -34,7 +34,7 @@ func Programs(items []inventory.Item, entries []translate.Entry, kev []advisory.
 		}
 		cov.Examined++
 		for _, p := range pairs {
-			v, fixed, newer, matched := programVerdict(p.e, p.it, k, r)
+			v, fixed, newer, matched := settle(p.e, k.CVE, p.it)(programVerdict(p.e, p.it, k, r))
 			if !matched || v == advisory.NotAffected {
 				continue
 			}
@@ -86,6 +86,25 @@ func programVerdict(e translate.Entry, it inventory.Item, k advisory.KEVEntry, r
 		return "", "", false, false
 	}
 	return recordVerdict(e, it, r.Record, false)
+}
+
+// settle lets the entry's known fix for this CVE decide a verdict the record left Unknown.
+func settle(e translate.Entry, cve string, it inventory.Item) func(advisory.Verdict, string, bool, bool) (advisory.Verdict, string, bool, bool) {
+	return func(v advisory.Verdict, fixed string, newer, matched bool) (advisory.Verdict, string, bool, bool) {
+		if !matched || v != advisory.Unknown {
+			return v, fixed, newer, matched
+		}
+		for _, k := range e.KnownFixes {
+			if k.CVE != cve {
+				continue
+			}
+			p := advisory.Product{Versions: []advisory.Range{{Version: "0", LessThan: k.Fixed, Status: "affected"}}}
+			if kv, kf := p.Evaluate(InstalledVersion(it)); kv != advisory.Unknown {
+				return kv, kf, false, true
+			}
+		}
+		return v, fixed, newer, matched
+	}
 }
 
 // usable: the record names at least one product that is not n/a.

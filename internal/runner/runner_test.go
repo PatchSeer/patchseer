@@ -77,7 +77,7 @@ func TestHealthyRunWritesStatusAndFloors(t *testing.T) {
 	}
 	b, err := os.ReadFile(filepath.Join(p.Digest, "report.html"))
 	// No source list was given, so no source was examined: the page must not say All clear.
-	if err != nil || strings.Contains(string(b), "All clear") || !strings.Contains(string(b), "Scan incomplete: source counts not recorded") || strings.Contains(string(b), "<script") {
+	if err != nil || strings.Contains(string(b), "All clear") || !strings.Contains(string(b), "Scan incomplete: source counts not recorded") || strings.Count(string(b), "<script") != 1 {
 		t.Fatalf("report.html err %v:\n%s", err, b)
 	}
 	if _, err := os.Stat(filepath.Join(p.State, "report.html")); err == nil {

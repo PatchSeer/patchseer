@@ -61,6 +61,10 @@ type LauncherConfig struct {
 	Npm, Bun, Pnpm NpmRegistries
 	Pip            bool // pip's own configuration (PipPrivateIndex): pipx follows it
 	Uv             bool // uv's own configuration (UvPrivateIndex): uvx follows it
+	// NpmGlobal are the folders npm may install global packages into: a package npm link put there is
+	// the user's own. npm's configured prefix, Windows' usual one, and the one beside the npm program
+	// (its default where no installer set one).
+	NpmGlobal []string
 }
 
 // ReadLauncherConfig reads npm's configuration in npm's own order (the environment, the user
@@ -102,22 +106,31 @@ func ReadLauncherConfig(m Machine) LauncherConfig {
 	r, userPrefix := read(user)
 	npm = npm.Union(r)
 	// The global config, at <prefix>\etc\npmrc.
+	usual := ""
+	if m.Getenv("APPDATA") != "" {
+		usual = filepath.Join(m.Getenv("APPDATA"), "npm")
+	}
+	prefix := env["npm_config_prefix"]
+	if prefix == "" {
+		prefix = userPrefix
+	}
+	if prefix == "" {
+		prefix = usual
+	}
+	var npmGlobal []string
 	global := env["npm_config_globalconfig"]
-	if global == "" {
-		prefix := env["npm_config_prefix"]
-		if prefix == "" {
-			prefix = userPrefix
-		}
-		if prefix == "" && m.Getenv("APPDATA") != "" {
-			prefix = filepath.Join(m.Getenv("APPDATA"), "npm")
-		}
-		switch {
-		case prefix == "":
-		case !filepath.IsAbs(prefix): // "${APPDATA}\npm" or a relative folder: where npm looks is not known
-			npm.All = true
-		default:
+	switch {
+	case prefix == "":
+	case !filepath.IsAbs(prefix): // "${APPDATA}\npm" or a relative folder: where npm looks is not known
+		npm.All = true
+	default:
+		npmGlobal = append(npmGlobal, filepath.Join(prefix, "node_modules"))
+		if global == "" {
 			global = filepath.Join(prefix, "etc", "npmrc")
 		}
+	}
+	if usual != "" && usual != prefix {
+		npmGlobal = append(npmGlobal, filepath.Join(usual, "node_modules"))
 	}
 	r, _ = read(global)
 	npm = npm.Union(r)
@@ -127,6 +140,7 @@ func ReadLauncherConfig(m Machine) LauncherConfig {
 		if exe, err := m.LookPath("npm"); err == nil {
 			r, _ = read(filepath.Join(filepath.Dir(exe), "node_modules", "npm", "npmrc"))
 			npm = npm.Union(r)
+			npmGlobal = append(npmGlobal, filepath.Join(filepath.Dir(exe), "node_modules"))
 		}
 	}
 
@@ -153,7 +167,7 @@ func ReadLauncherConfig(m Machine) LauncherConfig {
 		r, _ = read(filepath.Join(local, "pnpm", "config", "rc"))
 		pnpm = pnpm.Union(r)
 	}
-	return LauncherConfig{Npm: npm, Bun: bun, Pnpm: pnpm, Pip: PipPrivateIndex(m.Getenv, m.ReadFile), Uv: UvPrivateIndex(m)}
+	return LauncherConfig{Npm: npm, Bun: bun, Pnpm: pnpm, Pip: PipPrivateIndex(m.Getenv, m.ReadFile), Uv: UvPrivateIndex(m), NpmGlobal: npmGlobal}
 }
 
 // npmEnv returns the npm_config_* variables, their names read as npm reads them: any case, "-"

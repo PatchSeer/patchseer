@@ -74,8 +74,10 @@ type Summary struct {
 	LargestBodyMB float64 `json:"largest_body_mb"`
 }
 
+// Due: never tried, tried long enough ago, or tried "later than now". A clock that was wrong once saves such
+// a time, and it must not stop the source until that date comes.
 func Due(s Source, h Health, now time.Time) bool {
-	return h.LastAttempt.IsZero() || now.Sub(h.LastAttempt) >= time.Duration(s.FetchEveryHours)*time.Hour-dueSlack
+	return h.LastAttempt.IsZero() || h.LastAttempt.After(now) || now.Sub(h.LastAttempt) >= time.Duration(s.FetchEveryHours)*time.Hour-dueSlack
 }
 
 // Collect fetches every due source in list order, one at a time. It does not save anything: the

@@ -70,7 +70,11 @@ func writeDigest(p paths.Paths, env Env, m *matchState, st *Status, run *failure
 	if already && m.dg.LastDate != date { // Question 66: the day counts as written; its items wait for tomorrow's
 		m.dg.LastDate = date
 		st.Digest.LastDate = date
-		st.Notes = append(st.Notes, "today's digest file already exists: not rewritten")
+		note := "today's digest file already exists: not rewritten"
+		if !delivery.OursAt(filepath.Join(p.Digest, delivery.DigestName(date))) {
+			note = "today's digest not written: the digest folder holds another file of that name"
+		}
+		st.Notes = append(st.Notes, note)
 	}
 	if !due {
 		return

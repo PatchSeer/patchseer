@@ -27,7 +27,9 @@ func collectGitHub(ctx context.Context, s Source, h Health, d Deps) Outcome {
 	failedNow := map[string]bool{} // reached this run and refused (404, unparseable): a wrong repo
 	checkedAt := map[string]time.Time{}
 	for r, t := range h.Repos {
-		checkedAt[r] = t
+		if !t.After(now) { // a time still to come was saved by a wrong clock: as if never checked
+			checkedAt[r] = t
+		}
 	}
 	h.Repos = checkedAt
 	order := append([]string(nil), s.Repos...)

@@ -97,28 +97,34 @@ func (p PythonEnvs) Read(ctx context.Context) Result {
 		uvPy = filepath.Join(uvDir, "python")
 	}
 	add("uv_python", sitesIn(uvPy), pub)
-	add("uv_tool", sitesIn(uvTool), !p.UvPrivate)
-	if pipx := p.pipxHome(remote); pipx != "" {
-		add("pipx", sitesIn(filepath.Join(pipx, "venvs")), !p.PipPrivate)
+	for _, s := range sitesIn(uvTool) {
+		add("uv_tool", []string{s}, !p.UvPrivate && !uvReceiptPrivate(envDir(s), os.ReadFile))
 	}
+	if pipx := p.pipxHome(remote); pipx != "" {
+		for _, s := range sitesIn(filepath.Join(pipx, "venvs")) {
+			add("pipx", []string{s}, !p.PipPrivate && !pipxPrivate(envDir(s), p.UvPrivate, os.ReadFile))
+		}
+	}
+	var registered []string
+	if p.Registry != nil {
+		registered = p.Registry()
+	}
+	// The user and Store folders do not say which Python filled them: any Python's own pip.ini counts.
+	userPub := pub && !OwnPipPrivate(registered, remote, os.ReadFile)
 	if p.AppData != "" && !onShare(filepath.Join(p.AppData, "Python")) {
-		add("user", matchDirs(filepath.Join(p.AppData, "Python"), "Python*", "site-packages"), pub)
+		add("user", matchDirs(filepath.Join(p.AppData, "Python"), "Python*", "site-packages"), userPub)
 	}
 	if p.LocalAppData != "" && !onShare(filepath.Join(p.LocalAppData, "Packages")) {
 		var stores []string
 		for _, pkgDir := range matchDirs(filepath.Join(p.LocalAppData, "Packages"), "PythonSoftwareFoundation.Python.*", "LocalCache") {
 			stores = append(stores, matchDirs(filepath.Join(pkgDir, "local-packages"), "Python*", "site-packages")...)
 		}
-		add("store", stores, pub)
+		add("store", stores, userPub)
 	}
-	if p.Registry != nil {
-		var global []string
-		for _, r := range p.Registry() {
-			if !onShare(r) {
-				global = append(global, filepath.Join(r, "Lib", "site-packages"))
-			}
+	for _, r := range registered {
+		if !onShare(r) {
+			add("global", []string{filepath.Join(r, "Lib", "site-packages")}, pub)
 		}
-		add("global", global, pub)
 	}
 	unreadable := res.Skipped["unreadable path"]
 	_, err := walkProjects(ctx, p.Roots, res.Skipped, func(path, rel, root string, d fs.DirEntry) error {
@@ -174,7 +180,9 @@ func (p PythonEnvs) Read(ctx context.Context) Result {
 			res.Skipped[skipLink]++
 			continue
 		}
-		items, st, rerr := readSitePackages(e.site, e.public)
+		// pip.ini in the environment's own folder; the user and Store folders have none of their own.
+		public := e.public && (e.kind == "user" || e.kind == "store" || !ownPipPrivate(envDir(e.site), os.ReadFile))
+		items, st, rerr := readSitePackages(e.site, public)
 		if lerr != nil || rerr != nil {
 			res.Unread++
 			res.Skipped[skipEnvUnreadable]++
@@ -244,6 +252,9 @@ func (p PythonEnvs) pipxHome(remote func(string) bool) string {
 	}
 	return ""
 }
+
+// envDir is the environment a Lib\site-packages folder is in.
+func envDir(site string) string { return filepath.Dir(filepath.Dir(site)) }
 
 // envFolders lists the folders directly inside dir (one environment each); a link or junction is
 // counted and not followed. A dir that does not exist or cannot be listed holds none.

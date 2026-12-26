@@ -50,7 +50,8 @@ func BundleURL(day string) (string, error) {
 
 // BundleDays lists the day-bundles to read this run, oldest first: the days after lastRead up to
 // yesterday (UTC), at most maxDays of them. Days more than lookback days back are counted in missed
-// and never fetched (Question 40). With lastRead empty or malformed, only yesterday.
+// and never fetched (Question 40). With lastRead empty or malformed, only yesterday. A lastRead after
+// yesterday was saved by a wrong clock and says nothing: every day looked back to is read again.
 func BundleDays(lastRead string, now time.Time, maxDays, lookback int) (days []string, missed int) {
 	n := now.UTC()
 	yesterday := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
@@ -59,6 +60,9 @@ func BundleDays(lastRead string, now time.Time, maxDays, lookback int) (days []s
 		return []string{yesterday.Format(time.DateOnly)}, 0
 	}
 	start, oldest := last.AddDate(0, 0, 1), yesterday.AddDate(0, 0, -(lookback-1))
+	if last.After(yesterday) {
+		start = oldest
+	}
 	if start.Before(oldest) {
 		missed = int(oldest.Sub(start).Hours() / 24)
 		start = oldest

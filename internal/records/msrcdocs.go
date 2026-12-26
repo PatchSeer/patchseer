@@ -34,9 +34,10 @@ func MSRCPathCVE(path string) string {
 }
 
 const (
-	msrcWindow      = 90 * 24 * time.Hour  // a first run backfills 90 days of changes over a few runs
-	msrcKeep        = 365 * 24 * time.Hour // PruneMSRC drops older documents
-	msrcMaxFailures = 4                    // a document failing this often at one change is left until it changes again
+	msrcWindow = 90 * 24 * time.Hour  // a first run backfills 90 days of changes over a few runs
+	msrcKeep   = 365 * 24 * time.Hour // PruneMSRC drops older documents
+	// MSRCMaxFailures: a document failing this often at one change is left until it changes again
+	MSRCMaxFailures = 4
 	// msrcParser is the parser's version, stored on each document read: a partly read document stored
 	// by an older parser is fetched once more (2: Windows-named apps are told apart from editions; 3: an edition with no fix is told apart from one not understood).
 	msrcParser = 3
@@ -85,7 +86,7 @@ func MSRCQueue(rows []feeds.Item, have map[string]MSRCEntry, now time.Time, need
 	for path, changed := range latest {
 		if e, ok := have[path]; ok && !e.Changed.Before(changed) {
 			// Given up on until it changes again (a re-read too), or stored at this change by this parser.
-			if e.Failures >= msrcMaxFailures || (e.Failures == 0 && !reparse(path)) {
+			if e.Failures >= MSRCMaxFailures || (e.Failures == 0 && !reparse(path)) {
 				continue
 			}
 		}
@@ -112,7 +113,7 @@ type MSRCStat struct {
 }
 
 // FetchMSRC asks for the queued documents in order, at most budget, paced; a 429 stops it for the
-// run. A success stores the document's parsed facts at its change. A failure (another non-200, a
+// run, and so do 3 server errors or network failures in a row. A success stores the document's parsed facts at its change. A failure (another non-200, a
 // document that does not parse) counts against that path at its change, and KEEPS whatever was
 // stored before: a revision that fails to arrive never erases the facts already known.
 func FetchMSRC(ctx context.Context, queue []string, changed map[string]time.Time, have map[string]MSRCEntry, get GetFunc,
@@ -150,13 +151,18 @@ func FetchMSRC(ctx context.Context, queue []string, changed map[string]time.Time
 			fail(path)
 			continue
 		}
-		errorsInARow = 0
+		if res.Status < 500 {
+			errorsInARow = 0
+		}
 		if rateLimited(res) {
 			asked-- // not answered: still pending
 			st.RateLimited = true
 			break
 		}
 		if res.Status != http.StatusOK {
+			if res.Status >= 500 { // the server's fault, not the document's: an outage must not use up every document's tries
+				errorsInARow++
+			}
 			fail(path)
 			continue
 		}

@@ -331,7 +331,8 @@ func TestDefaultReadersLookOnlyInTheUsersFolders(t *testing.T) {
 		"PROGRAMDATA": `Z:\ProgramData`, "TMP": temp, "TEMP": temp, "SystemRoot": `C:\Windows`, "ProgramFiles": `Z:\Program Files`,
 		"GOPRIVATE": "", "GONOPROXY": "", "GONOSUMDB": "", "GOENV": "", "PIP_CONFIG_FILE": "",
 		// Set where the tests run, these are that PC's own folders (GitHub's has PIPX_HOME); the stranger has none.
-		"GOROOT": "", "PIPX_HOME": "", "UV_TOOL_DIR": "", "UV_PYTHON_INSTALL_DIR": "", "npm_config_cache": ""} {
+		"GOROOT": "", "PIPX_HOME": "", "UV_TOOL_DIR": "", "UV_PYTHON_INSTALL_DIR": "", "npm_config_cache": "",
+		"npm_config_prefix": "", "PATH": ""} { // npm's global folder is also looked for beside the npm on PATH
 		t.Setenv(k, v)
 	}
 	if os.TempDir() != temp {

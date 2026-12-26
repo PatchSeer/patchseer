@@ -52,6 +52,12 @@ func Windows(items []inventory.Item, docs map[string]records.MSRCEntry, kev map[
 		if docs[p].Empty { // names no CVE: nothing to match (3b minor m7)
 			continue
 		}
+		if docs[p].Failures >= records.MSRCMaxFailures { // left until Microsoft changes it: a counted note, or one bad file would hold the page for ever
+			cov.Limit("msrc_document_given_up")
+		}
+		if docs[p].Doc.CVE == "" { // it never arrived: nothing was read
+			continue
+		}
 		d := docs[p].Doc
 		cov.Examined++
 		cands := pc.fixesFor(d)
@@ -132,6 +138,9 @@ func Windows(items []inventory.Item, docs map[string]records.MSRCEntry, kev map[
 		}
 		f.Links = append(f.Links, "https://msrc.microsoft.com/update-guide/vulnerability/"+d.CVE)
 		out = append(out, f)
+	}
+	if cov.Examined == 0 { // documents are stored, and not one of them could be read against this PC
+		cov.Cause("msrc_no_documents")
 	}
 	return out, cov
 }

@@ -46,12 +46,18 @@ func MergeGHSA(have map[string]RepoAdvisories, bodies map[string][]byte, repos [
 		st.Updated++
 	}
 	for _, r := range repos {
-		if a, ok := out[r]; !ok || now.Sub(a.FetchedAt) > RepoStaleAfter {
+		if a, ok := out[r]; !ok || !a.Fresh(now) {
 			st.Stale++
 		}
 	}
 	st.Stored = len(out)
 	return out, st
+}
+
+// Fresh: fetched within RepoStaleAfter. A time later than now was saved by a wrong clock, and is not.
+func (a RepoAdvisories) Fresh(now time.Time) bool {
+	age := now.Sub(a.FetchedAt)
+	return age >= 0 && age <= RepoStaleAfter
 }
 
 // namesAVulnerability: an empty list, or one advisory with at least one vulnerability.

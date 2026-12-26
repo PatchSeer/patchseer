@@ -23,6 +23,7 @@ const singlesFor = 30 * 24 * time.Hour
 type ProgramRecord struct {
 	Record advisory.CVERecord `json:"record"`
 	Seen   time.Time          `json:"seen"`
+	Day    string             `json:"day,omitempty"` // the bundle day it came from
 }
 
 // KeepsRecord is the bundle's filter: a record is kept when it is not REJECTED and names, under the
@@ -80,7 +81,7 @@ func Records(items []inventory.Item, entries []translate.Entry, recs map[string]
 		viaKEV := kev[r.ID]
 		exploited := viaKEV || (adpExploited && r.Exploitation == "active")
 		for _, p := range pairs {
-			v, fixed, newer, matched := recordVerdict(p.e, p.it, r, false)
+			v, fixed, newer, matched := settle(p.e, r.ID, p.it)(recordVerdict(p.e, p.it, r, false))
 			if !matched {
 				continue
 			}

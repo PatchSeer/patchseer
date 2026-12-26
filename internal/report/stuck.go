@@ -59,14 +59,11 @@ func wingetIDOf(cmd string) string {
 	return strings.ToLower(id)
 }
 
-// UpdateURLs is the download page (update_url) of each winget package in the user's
-// config\translations.json, by lower-case winget ID, so that a bundled component finds its host's.
+// UpdateURLs is the download page (update_url) of each winget package in the
+// program list (translate.LoadMerged), by lower-case winget ID, so that a bundled component finds its host's.
 // Only an https link with a host and no user name counts: any other is as if it were not there.
 func UpdateURLs(configDir string) map[string]string {
-	entries, err := translate.Load(filepath.Join(configDir, "translations.json"))
-	if err != nil {
-		return nil
-	}
+	entries, _ := translate.LoadMerged(filepath.Join(configDir, "translations.json")) // a broken own list: the shared one
 	urls := map[string]string{}
 	for _, e := range entries {
 		if e.WingetID == "" {

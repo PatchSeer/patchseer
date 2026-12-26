@@ -106,6 +106,8 @@ func Backfill(ctx context.Context, kev []advisory.KEVEntry, have map[string]CVEE
 		age := now.Sub(e.FetchedAt)
 		switch {
 		case e.Waiting(): // already in missing
+		case age < 0: // saved by a wrong clock
+			stale = append(stale, id)
 		case e.NoRecord || e.GivenUp():
 			if age > refreshNoRecords {
 				stale = append(stale, id)

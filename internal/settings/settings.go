@@ -262,6 +262,20 @@ func (s Settings) Resolve(home string, isDir func(string) bool) (Resolved, error
 	return r, nil
 }
 
+// DigestFolder is the digest folder when the rest of settings.json cannot be used: the one it names, when
+// that alone is readable and allowed, else the default one in home.
+func DigestFolder(path, home string) string {
+	var s struct {
+		Folder string `json:"digest_folder"`
+	}
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &s) == nil {
+		if r, err := (Settings{DigestFolder: s.Folder}).Resolve(home, func(string) bool { return false }); err == nil {
+			return r.DigestFolder
+		}
+	}
+	return filepath.Join(filepath.Clean(home), "security-digest")
+}
+
 // isDriveRoot: C:\ or \\server\share\ (a cleaned path that is its own parent).
 func isDriveRoot(p string) bool { return filepath.Dir(p) == p }
 

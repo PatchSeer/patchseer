@@ -25,7 +25,7 @@ func TestCommandsExactForms(t *testing.T) {
 func TestCommandsRefuseUnsafeText(t *testing.T) {
 	q := string(rune(0x2019))
 	badPaths := []string{`C:\it's here`, `C:\it` + q + `s here`, `C:\a'; Remove-Item x; '`, `C:\a` + q + `; calc; ` + q, "C:\\a`b", `C:\a$(calc)`,
-		`C:\a;b`, "C:\\a\nb", `C:\Users\D` + string(rune(0xE4)) + `vid`, `\\server\share`, `projects\app`,
+		`C:\a;b`, "C:\\a\nb", `C:\Users\Ren` + string(rune(0xE9)), `\\server\share`, `projects\app`,
 		`C:\a\..\b`, `C:\a"b`, `C:\a&b`, `C:\a|b`, `C:\a\\b`, `C:\a\`, ``}
 	for _, p := range badPaths {
 		if safePath(p) || npmAuditFix(p) != "" || uvUpgrade(p, "pyasn1") != "" || pipUpgrade(p+`\python.exe`, "pyasn1") != "" {
